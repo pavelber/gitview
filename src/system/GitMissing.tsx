@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { backend } from "../backend";
 import type { GitCheck } from "./git";
+import { IS_WIN, IS_MAC } from "./programs";
 
 function Cmd({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -30,7 +31,11 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
         <h2>Git is required</h2>
         <p>
           GitViewer works with your repositories through Git, and no working Git was found on this computer.
-          {check.tried.length > 0 ? " A git program was found but did not run:" : " It was looked for on PATH and in the usual install folders (Git for Windows, Scoop, GitHub Desktop)."}
+          {check.tried.length > 0
+            ? " A git program was found but did not run:"
+            : IS_WIN
+              ? " It was looked for on PATH and in the usual install folders (Git for Windows, Scoop, GitHub Desktop)."
+              : " It was looked for on PATH and in the usual install folders (Homebrew, /usr/local/bin, /usr/bin)."}
         </p>
         {check.tried.length > 0 && (
           <pre className="sys-pre">
@@ -40,6 +45,26 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
         )}
 
         <h3>How to fix</h3>
+        {IS_MAC ? (
+          <ol>
+            <li>
+              Install Apple's Command Line Tools, which include Git. Run this in Terminal and confirm the dialog:
+              <Cmd text="xcode-select --install" />
+              or, with Homebrew:
+              <Cmd text="brew install git" />
+              Git on macOS uses the macOS Keychain for GitHub sign-in; GitViewer uses whatever git already has.
+            </li>
+            <li>Click <b>Check Again</b>.</li>
+          </ol>
+        ) : !IS_WIN ? (
+          <ol>
+            <li>
+              Install Git with your package manager, for example:
+              <Cmd text="sudo apt install git" />
+            </li>
+            <li>Click <b>Check Again</b>.</li>
+          </ol>
+        ) : (
         <ol>
           <li>
             Install Git for Windows. Either run this in PowerShell or Windows Terminal:
@@ -55,6 +80,7 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
           </li>
           <li>Click <b>Check Again</b>. If PATH was changed, restart GitViewer instead.</li>
         </ol>
+        )}
 
         <div className="row" style={{ gap: 8, marginTop: 8 }}>
           <button

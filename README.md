@@ -1,6 +1,6 @@
 # GitViewer
 
-A lightweight, Git-centric IDE for Windows whose Git UI copies the **JetBrains (IntelliJ IDEA / WebStorm) Git integration**: the same Git tool window (Log with branches, graph, changed files and details), Commit tool window, branches popup, context menus, dialogs and shortcuts. Anyone who uses JetBrains Git should be able to use it with no learning curve.
+A lightweight, Git-centric IDE for Windows and macOS whose Git UI copies the **JetBrains (IntelliJ IDEA / WebStorm) Git integration**: the same Git tool window (Log with branches, graph, changed files and details), Commit tool window, branches popup, context menus, dialogs and shortcuts. Anyone who uses JetBrains Git should be able to use it with no learning curve.
 
 On top of that it has a **GitHub pull request viewer** and **AI explanations of pull requests**, written by a coding agent you already have on your machine.
 
@@ -21,33 +21,40 @@ Stack: **Tauri 2** (thin Rust layer) + **React/TypeScript** + **Monaco** editor 
 
 ## Requirements
 
-- Windows 10/11 with WebView2 (preinstalled on Windows 11).
-- **Git** for Windows. GitViewer uses the git installed on the machine (found on `PATH` or in the standard install folders). Without it, it shows how to install it:
-  ```powershell
-  winget install --id Git.Git -e
-  ```
-- **GitHub sign-in: nothing to do** if `git push` to GitHub already works — GitViewer asks git's credential manager for the token it already has (read-only, kept in memory). Otherwise use *Log In with Git…* (opens the browser sign-in of Git Credential Manager) or *Log In with Token…* in the Pull Requests window. Public repositories also work anonymously (with GitHub's low rate limit).
+- Windows 10/11 (WebView2 is preinstalled on Windows 11), or macOS 11+ (Apple Silicon or Intel).
+- **Git**. GitViewer uses the git installed on the machine (found on `PATH` or in the standard install folders). Without it, it shows how to install it:
+  - Windows: `winget install --id Git.Git -e`
+  - macOS: `xcode-select --install` (Apple's Command Line Tools) or `brew install git`
+- **GitHub sign-in: nothing to do** if `git push` over HTTPS to GitHub already works — GitViewer asks git's credential helper (Git Credential Manager on Windows, the Keychain on macOS) for the token it already has (read-only, kept in memory). Otherwise use *Log In with Git…* (opens the browser sign-in of Git Credential Manager) or *Log In with Token…* in the Pull Requests window. Public repositories also work anonymously (with GitHub's low rate limit).
 - **For AI explanations**: one of these coding agents, installed and signed in. GitViewer never calls an AI API itself and needs no API key: it runs the agent with your own subscription, without tools, in an empty folder.
 
-  | Agent | Install (PowerShell) | Sign in |
-  |---|---|---|
-  | Claude Code | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` |
-  | Codex CLI | `npm install -g @openai/codex` | `codex login` |
-  | Grok Build (formerly Cursor Agent) | `irm https://x.ai/cli/unified/install.ps1 \| iex` ¹ | `grok login` |
+  | Agent | Install on Windows (PowerShell) | Install on macOS (Terminal) | Sign in |
+  |---|---|---|---|
+  | Claude Code | `irm https://claude.ai/install.ps1 \| iex` | `curl -fsSL https://claude.ai/install.sh \| bash` | `claude auth login` |
+  | Codex CLI | `npm install -g @openai/codex` | `brew install codex` | `codex login` |
+  | Grok Build (formerly Cursor Agent) | `irm https://x.ai/cli/unified/install.ps1 \| iex` ¹ | `curl -fsSL https://x.ai/cli/unified/install.sh \| bash` | `grok login` |
 
   ¹ If it fails with *"The property 'Platform' cannot be found"*, run `Set-StrictMode -Off` first.
 
-  GitViewer finds the agent itself. To pick one, set its path, model, time limit, a custom command, or the explanation language: **File › Settings… (`Ctrl+Alt+S`) › Tools › AI Explanations**. If no agent is ready, the Explain screen lists each agent with the exact problem and the commands that fix it.
+  GitViewer finds the agent itself (on macOS it also reads `PATH` from your login shell, so tools from Homebrew, npm or `~/.local/bin` are found when it is started from the Dock). To pick one, set its path, model, time limit, a custom command, or the explanation language: **File › Settings… (`Ctrl+Alt+S`) › Tools › AI Explanations**. If no agent is ready, the Explain screen lists each agent with the exact problem and the commands that fix it.
 
-Tested: Claude Code 2.1 and Grok Build 2.0. The Codex CLI adapter follows its documentation but has not been run yet.
+Tested on Windows: Claude Code 2.1 and Grok Build 2.0. The Codex CLI adapter follows its documentation but has not been run yet. **The macOS build is new and has not been tested on a Mac yet** — please report problems in Issues.
 
 ## Install
 
-Build the installer (below) and run it. Open a repository with *Open…* or start it with a path: `GitViewer.exe C:\path\to\repo`.
+Download from [Releases](https://github.com/pavelber/gitview/releases/latest):
+
+- **Windows**: `GitViewer_<version>_x64-setup.exe`. It is not code-signed, so SmartScreen may warn: *More info → Run anyway*.
+- **macOS**: `GitViewer_<version>_aarch64.dmg` (Apple Silicon) or `GitViewer_<version>_x64.dmg` (Intel). Drag GitViewer to Applications. The app is not signed by Apple, so macOS first says it "is damaged" or "can't be opened"; run once in Terminal, then open it normally:
+  ```sh
+  xattr -cr /Applications/GitViewer.app
+  ```
+
+Open a repository with *Open…* or start it with a path: `GitViewer.exe C:\path\to\repo`.
 
 ## Build from source
 
-Needs Node.js 20+, Rust (rustup) and Visual Studio Build Tools with the C++ workload.
+Needs Node.js 20+ and Rust (rustup); on Windows also Visual Studio Build Tools with the C++ workload, on macOS the Xcode Command Line Tools. A macOS build has to be made on a Mac.
 
 ```powershell
 npm install
@@ -60,7 +67,19 @@ Installer and executable:
 npm run tauri build
 ```
 
-Output: `src-tauri\target\release\gitviewer.exe` and the installer in `src-tauri\target\release\bundle\nsis\`.
+Output: `src-tauri\target\release\gitviewer.exe` and the installer in `src-tauri\target\release\bundle\nsis\` (on macOS: `npm run tauri build -- --bundles app,dmg`, output in `src-tauri/target/release/bundle/dmg/`).
+
+### Releases
+
+`.github/workflows/release.yml` builds the Windows installer and both macOS disk images on GitHub Actions and publishes a release. To make one, bump `version` in `src-tauri/tauri.conf.json` and push a tag:
+
+```powershell
+git tag v0.1.1
+```
+
+```powershell
+git push origin v0.1.1
+```
 
 UI-only development in a browser (uses a dev bridge in `vite.config.ts` instead of Rust):
 
@@ -70,7 +89,7 @@ npm run dev
 
 ## Data on disk
 
-`%LOCALAPPDATA%\GitViewer\ai-cache` keeps finished explanations (per PR head commit and language); delete it any time. While an agent runs, its prompt sits in `%LOCALAPPDATA%\GitViewer\ai-runs\<job>` and is removed when the run ends. A token typed into *Log In with Token…* is kept in the app's local storage; a token from git's credential manager is never written by GitViewer.
+`ai-cache` in GitViewer's data folder keeps finished explanations (per PR head commit and language); delete it any time. While an agent runs, its prompt sits in `ai-runs/<job>` there and is removed when the run ends. The data folder is `%LOCALAPPDATA%\GitViewer` on Windows and `~/Library/Application Support/GitViewer` on macOS. A token typed into *Log In with Token…* is kept in the app's local storage; a token from git's credential manager is never written by GitViewer.
 
 ## Icons
 

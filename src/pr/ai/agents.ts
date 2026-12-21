@@ -2,7 +2,7 @@
 // Grok Build (formerly Cursor Agent), or any custom command. GitViewer never calls an LLM API itself: it runs the agent
 // the user already has (and is signed in to), without tools / read-only, in an empty folder.
 import { backend } from "../../backend";
-import { findProgram, sysEnv, clearProgramCache, type Env, type Found } from "../../system/programs";
+import { findProgram, sysEnv, clearProgramCache, homeDir, tempDir, join, IS_WIN, type Env, type ExtraDir, type Found } from "../../system/programs";
 import { RAW_SCHEMA } from "./types";
 import { aiSettings, type AgentId, type AiSettings } from "./settings";
 
@@ -39,7 +39,7 @@ interface AgentDef {
   id: ConcreteAgent;
   name: string;
   exe: string[];
-  dirs: (e: Env) => { dir: string; where: string }[];
+  dirs: (e: Env) => ExtraDir[];
   install: Step[];
   login: (path: string) => Step[];
   /** null = ready; otherwise the problem and raw output */
@@ -55,7 +55,10 @@ export class AgentError extends Error {
   }
 }
 
-const q = (p: string) => (/\s/.test(p) ? `& "${p}"` : p);
+/** A program path as typed in the user's shell (PowerShell on Windows, a POSIX shell elsewhere). */
+const q = (p: string) => (!/[\s'"]/.test(p) ? p : IS_WIN ? `& "${p}"` : `'${p.replace(/'/g, "'\\''")}'`);
+const IN_TERMINAL = IS_WIN ? "in PowerShell or Windows Terminal" : "in Terminal";
+const SHELL = IS_WIN ? "PowerShell" : "Terminal";
 const tail = (s: string, n = 4000) => (s.length > n ? "…" + s.slice(-n) : s);
 
 async function exec(c: RunCtx, args: string[], input?: string) {
@@ -82,21 +85,31 @@ export function extractJson(text: string): unknown {
   throw new Error("no JSON object in the answer");
 }
 
+/** Where npm / Homebrew put globally installed command-line tools. */
+const nodeDirs = (e: Env): ExtraDir[] => [
+  { dir: join(e.APPDATA, "npm"), where: "npm global", os: "win" },
+  { dir: "/opt/homebrew/bin", where: "Homebrew", os: "mac" },
+  { dir: "/usr/local/bin", where: "/usr/local/bin", os: "unix" },
+  { dir: join(homeDir(e), ".npm-global", "bin"), where: "npm global", os: "unix" },
+  { dir: join(homeDir(e), ".nvm", "versions", "node", "*", "bin"), where: "npm global (nvm)", os: "unix" },
+  { dir: join(homeDir(e), ".bun", "bin"), where: "bun global", os: "unix" },
+];
+
 const CLAUDE: AgentDef = {
   id: "claude",
   name: "Claude Code",
   exe: ["claude"],
   dirs: (e) => [
-    { dir: `${e.USERPROFILE}\\.local\\bin`, where: "Claude Code installer" },
-    { dir: `${e.APPDATA}\\npm`, where: "npm global" },
-    { dir: `${e.USERPROFILE}\\.claude\\local`, where: "Claude Code (local install)" },
-    { dir: `${e.LOCALAPPDATA}\\Claude-Data\\claude_*\\claude-code\\*\\*`, where: "bundled with the Claude desktop app" },
+    { dir: join(homeDir(e), ".local", "bin"), where: "Claude Code installer" },
+    { dir: join(homeDir(e), ".claude", "local"), where: "Claude Code (local install)" },
+    ...nodeDirs(e),
+    { dir: join(e.LOCALAPPDATA, "Claude-Data", "claude_*", "claude-code", "*", "*"), where: "bundled with the Claude desktop app", os: "win" },
   ],
   install: [
-    { text: "Install Claude Code (PowerShell):", cmd: "irm https://claude.ai/install.ps1 | iex" },
+    { text: `Install Claude Code (${SHELL}):`, cmd: IS_WIN ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash" },
     { text: "Sign in once:", cmd: "claude auth login" },
   ],
-  login: (p) => [{ text: "Sign in to Claude Code once, in PowerShell or Windows Terminal:", cmd: `${q(p)} auth login` }],
+  login: (p) => [{ text: `Sign in to Claude Code once, ${IN_TERMINAL}:`, cmd: `${q(p)} auth login` }],
   async check(path, cwd) {
     const r = await backend.procRun(path, ["auth", "status", "--json"], { cwd, timeoutMs: 30000 });
     if (r.code === -1) return { problem: "Cannot start the program.", output: r.stderr };
@@ -131,15 +144,12 @@ const CODEX: AgentDef = {
   id: "codex",
   name: "Codex CLI",
   exe: ["codex"],
-  dirs: (e) => [
-    { dir: `${e.APPDATA}\\npm`, where: "npm global" },
-    { dir: `${e.USERPROFILE}\\.local\\bin`, where: "user bin" },
-  ],
+  dirs: (e) => [...nodeDirs(e), { dir: join(homeDir(e), ".local", "bin"), where: "user bin" }],
   install: [
-    { text: "Install Codex CLI (needs Node.js):", cmd: "npm install -g @openai/codex" },
+    IS_WIN ? { text: "Install Codex CLI (needs Node.js):", cmd: "npm install -g @openai/codex" } : { text: "Install Codex CLI (Homebrew, or npm install -g @openai/codex):", cmd: "brew install codex" },
     { text: "Sign in once:", cmd: "codex login" },
   ],
-  login: (p) => [{ text: "Sign in to Codex once, in PowerShell or Windows Terminal:", cmd: `${q(p)} login` }],
+  login: (p) => [{ text: `Sign in to Codex once, ${IN_TERMINAL}:`, cmd: `${q(p)} login` }],
   async check(path, cwd) {
     const r = await backend.procRun(path, ["login", "status"], { cwd, timeoutMs: 30000 });
     if (r.code === -1) return { problem: "Cannot start the program.", output: r.stderr };
@@ -147,7 +157,7 @@ const CODEX: AgentDef = {
   },
   nativeSchema: true,
   async run(c) {
-    const schema = c.dir + "\\schema.json", out = c.dir + "\\answer.json";
+    const schema = join(c.dir, "schema.json"), out = join(c.dir, "answer.json");
     await backend.writeTextFile(schema, JSON.stringify(RAW_SCHEMA));
     const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--output-schema", schema, "--output-last-message", out];
     if (c.s.model) args.push("-m", c.s.model);
@@ -168,18 +178,17 @@ const GROK: AgentDef = {
   id: "grok",
   name: "Grok Build",
   exe: ["grok"],
-  dirs: (e) => [
-    { dir: `${e.USERPROFILE}\\.grok\\bin`, where: "Grok Build installer" },
-    { dir: `${e.APPDATA}\\npm`, where: "npm global" },
-  ],
+  dirs: (e) => [{ dir: join(homeDir(e), ".grok", "bin"), where: "Grok Build installer" }, ...nodeDirs(e)],
   install: [
-    {
-      text: "Install Grok Build, the successor of Cursor's command-line agent (PowerShell; if it fails with \"The property 'Platform' cannot be found\", run Set-StrictMode -Off first):",
-      cmd: "irm https://x.ai/cli/unified/install.ps1 | iex",
-    },
+    IS_WIN
+      ? {
+          text: "Install Grok Build, the successor of Cursor's command-line agent (PowerShell; if it fails with \"The property 'Platform' cannot be found\", run Set-StrictMode -Off first):",
+          cmd: "irm https://x.ai/cli/unified/install.ps1 | iex",
+        }
+      : { text: "Install Grok Build, the successor of Cursor's command-line agent (Terminal):", cmd: "curl -fsSL https://x.ai/cli/unified/install.sh | bash" },
     { text: "Open a new terminal and sign in once:", cmd: "grok login" },
   ],
-  login: (p) => [{ text: "Sign in to Grok Build once, in PowerShell or Windows Terminal:", cmd: `${q(p)} login` }],
+  login: (p) => [{ text: `Sign in to Grok Build once, ${IN_TERMINAL}:`, cmd: `${q(p)} login` }],
   async check(path, cwd) {
     const r = await backend.procRun(path, ["whoami", "--format", "json"], { cwd, timeoutMs: 60000 });
     if (r.code === -1) return { problem: "Cannot start the program.", output: r.stderr };
@@ -192,7 +201,7 @@ const GROK: AgentDef = {
   },
   nativeSchema: false,
   async run(c) {
-    const file = c.dir + "\\prompt.md";
+    const file = join(c.dir, "prompt.md");
     await backend.writeTextFile(file, c.prompt);
     const args = [
       "--prompt-file", file,
@@ -259,7 +268,7 @@ export async function locate(id: ConcreteAgent, s = aiSettings()): Promise<Found
 /** Status of one agent: found? signed in? and how to fix it. Tries every installation found. */
 export async function agentStatus(id: ConcreteAgent, s = aiSettings()): Promise<AgentStatus> {
   const def = AGENTS[id];
-  const cwd = (await sysEnv()).TEMP || ".";
+  const cwd = tempDir(await sysEnv());
   const found = await locate(id, s);
   if (!found.length)
     return {

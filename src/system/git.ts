@@ -2,20 +2,25 @@
 // standard install folder (then it is used directly, nothing to configure). Without git the app
 // shows GitMissing (src/system/GitMissing.tsx) with install instructions.
 import { backend, setGitProgram } from "../backend";
-import { findProgram, sysEnv, clearProgramCache } from "./programs";
+import { findProgram, sysEnv, clearProgramCache, tempDir, join, homeDir, type ExtraDir } from "./programs";
 
 export type GitCheck =
   | { ok: true; path: string; where: string; version: string }
   | { ok: false; tried: string[]; error?: string };
 
-const extraDirs = async () => {
+const extraDirs = async (): Promise<ExtraDir[]> => {
   const e = await sysEnv();
   return [
-    { dir: `${e.ProgramFiles || "C:\\Program Files"}\\Git\\cmd`, where: "Git for Windows" },
-    { dir: `${e["ProgramFiles(x86)"] || "C:\\Program Files (x86)"}\\Git\\cmd`, where: "Git for Windows (x86)" },
-    { dir: `${e.LOCALAPPDATA}\\Programs\\Git\\cmd`, where: "Git for Windows (per-user)" },
-    { dir: `${e.USERPROFILE}\\scoop\\apps\\git\\current\\cmd`, where: "Scoop" },
-    { dir: `${e.LOCALAPPDATA}\\GitHubDesktop\\app-*\\resources\\app\\git\\cmd`, where: "GitHub Desktop" },
+    { dir: join(e.ProgramFiles || "C:\\Program Files", "Git", "cmd"), where: "Git for Windows", os: "win" },
+    { dir: join(e["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Git", "cmd"), where: "Git for Windows (x86)", os: "win" },
+    { dir: join(e.LOCALAPPDATA, "Programs", "Git", "cmd"), where: "Git for Windows (per-user)", os: "win" },
+    { dir: join(e.USERPROFILE, "scoop", "apps", "git", "current", "cmd"), where: "Scoop", os: "win" },
+    { dir: join(e.LOCALAPPDATA, "GitHubDesktop", "app-*", "resources", "app", "git", "cmd"), where: "GitHub Desktop", os: "win" },
+    // macOS: Homebrew first (Apple's /usr/bin/git is a stub until the Command Line Tools are installed).
+    { dir: "/opt/homebrew/bin", where: "Homebrew", os: "mac" },
+    { dir: "/usr/local/bin", where: "/usr/local/bin", os: "unix" },
+    { dir: "/usr/bin", where: "/usr/bin", os: "unix" },
+    { dir: join(homeDir(e), ".local", "bin"), where: "user bin", os: "unix" },
   ];
 };
 
@@ -30,7 +35,7 @@ export async function checkGit(): Promise<GitCheck> {
   let error: string | undefined;
   for (const f of found) {
     tried.push(f.path);
-    const r = await backend.procRun(f.path, ["--version"], { cwd: (await sysEnv()).TEMP || ".", timeoutMs: 15000 });
+    const r = await backend.procRun(f.path, ["--version"], { cwd: tempDir(await sysEnv()), timeoutMs: 15000 });
     const m = /git version (\S+)/.exec(r.stdout);
     if (r.code === 0 && m) {
       setGitProgram(f.path);

@@ -1,0 +1,100 @@
+# Builds GitViewer for Windows and macOS and publishes a GitHub release.
+# Start it by pushing a tag:  git tag v0.1.0 ; git push origin v0.1.0
+# The release is created as a draft and published only when every build has succeeded.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--bundles nsis"
+          - name: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin --bundles app,dmg"
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin --bundles app,dmg"
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: GitViewer ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+          releaseBody: |
+            ## Download
+
+            | System | File |
+            |---|---|
+            | Windows 10/11 (x64) | `GitViewer_<version>_x64-setup.exe` |
+            | macOS, Apple Silicon (M1–M4) | `GitViewer_<version>_aarch64.dmg` |
+            | macOS, Intel | `GitViewer_<version>_x64.dmg` |
+
+            **Windows:** run the installer. It is not code-signed, so SmartScreen may warn: *More info → Run anyway*.
+
+            **macOS:** open the `.dmg` and drag GitViewer to Applications. The app is not signed by Apple, so the first time macOS says it "is damaged" or "can't be opened". Run once in Terminal:
+
+            ```
+            xattr -cr /Applications/GitViewer.app
+            ```
+
+            then open it normally.
+
+            Requirements (Git, GitHub sign-in, a coding agent for AI explanations): see the [README](https://github.com/${{ github.repository }}#requirements).
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest
+          else
+            echo "Manual run: the release stays a draft. Publish it on GitHub when ready."
+          fi

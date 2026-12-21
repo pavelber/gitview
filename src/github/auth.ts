@@ -6,7 +6,7 @@
 // fallback (public repositories, 60 requests/hour).
 import { backend, getGitProgram } from "../backend";
 import { gitStatus } from "../system/git";
-import { sysEnv } from "../system/programs";
+import { sysEnv, tempDir } from "../system/programs";
 
 export type TokenSource = "manual" | "git";
 export interface Auth {
@@ -47,7 +47,7 @@ const bump = (host: string) => epoch.set(host, (epoch.get(host) ?? 0) + 1);
 const noGit = new Set<string>();
 
 async function credential(op: "fill" | "approve" | "reject", input: string, interactive = false) {
-  const cwd = (await sysEnv()).TEMP || ".";
+  const cwd = tempDir(await sysEnv());
   const env: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", LANG: "C.UTF-8", ...(interactive ? {} : { GCM_INTERACTIVE: "never" }) };
   const args = op === "fill" ? ["-c", "credential.interactive=" + (interactive ? "auto" : "never"), "credential", "fill"] : ["credential", op];
   // Silent lookups must be quick; an interactive sign-in waits for the user in the browser.

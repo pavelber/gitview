@@ -2,7 +2,7 @@
 // result on disk per (PR, head commit, language). Views subscribe with useExplain().
 import { useSyncExternalStore } from "react";
 import { backend } from "../../backend";
-import { sysEnv } from "../../system/programs";
+import { sysEnv, dataDir, join } from "../../system/programs";
 import { setAnnotations, type Annotation } from "../annotations";
 import type { PrData } from "../model";
 import { AGENTS, AgentError, extractJson, pickAgent, type AgentStatus, type Step } from "./agents";
@@ -68,12 +68,11 @@ const hash = (s: string) => {
   return h.toString(36);
 };
 async function appDir() {
-  const e = await sysEnv();
-  return `${e.LOCALAPPDATA || e.TEMP}\\GitViewer`;
+  return dataDir(await sysEnv());
 }
 async function cachePath(d: PrData, language: string) {
   const name = `${d.gh.host}_${d.gh.owner}_${d.gh.name}_${d.pr.number}`.replace(/[^\w.-]/g, "_");
-  return `${await appDir()}\\ai-cache\\${name}_${d.head.slice(0, 12)}_${hash(language)}_v${SCHEMA_VERSION}.json`;
+  return join(await appDir(), "ai-cache", `${name}_${d.head.slice(0, 12)}_${hash(language)}_v${SCHEMA_VERSION}.json`);
 }
 
 /** Load a cached explanation for the current head + language (no agent run). */
@@ -109,7 +108,7 @@ export async function explain(d: PrData) {
   set(d, { status: "running", agent: "Looking for an agent…", startedAt: Date.now(), jobId });
   let dir = "";
   try {
-    dir = `${await appDir()}\\ai-runs\\${jobId}`;
+    dir = join(await appDir(), "ai-runs", jobId);
     const { ready, all } = await pickAgent(s);
     if (!current()) return;
     if (!ready) {
@@ -129,7 +128,7 @@ export async function explain(d: PrData) {
     set(d, { status: "running", agent: ready.name, startedAt: Date.now(), jobId });
     const def = AGENTS[ready.agent];
     const prompt = buildPrompt(d, s.language, !def.nativeSchema);
-    await backend.writeTextFile(dir + "\\prompt.txt", prompt); // creates the working folder
+    await backend.writeTextFile(join(dir, "prompt.txt"), prompt); // creates the working folder
     if (!current()) return;
     const text = await def.run({ path: ready.found!.path, prompt, dir, s, jobId, timeoutMs: s.timeoutMin * 60000 });
     if (!current()) return;

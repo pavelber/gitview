@@ -1,5 +1,6 @@
 // Settings (Ctrl+Alt+S), JetBrains-style: a tree of pages on the left. Only real pages:
 // Version Control › Git (which git is used), Version Control › GitHub (sign-in), Tools › AI Explanations.
+import { IS_WIN, IS_MAC } from "../system/programs";
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { showDialog } from "../ui/overlays";
 import { gitStatus, checkGit, type GitCheck } from "../system/git";
@@ -95,7 +96,7 @@ function GitPage() {
           Git {g.version}, found {g.where === "PATH" ? "on PATH" : `in the ${g.where} install folder`}. GitViewer uses the git installed on this computer, with its configuration and credentials.
         </div>
       )}
-      {g && !g.ok && <div className="set-hint error">No working Git was found. Install Git for Windows (winget install --id Git.Git -e) and click Test.</div>}
+      {g && !g.ok && <div className="set-hint error">No working Git was found. {IS_WIN ? "Install Git for Windows (winget install --id Git.Git -e)" : IS_MAC ? "Install it (xcode-select --install, or brew install git)" : "Install git with your package manager"} and click Test.</div>}
       <div className="set-row">
         <span className="set-label" />
         <button
@@ -228,7 +229,7 @@ function AiPage({ s, set }: { s: AiSettings; set: (p: Partial<AiSettings>) => vo
         <>
           <label className="set-row">
             <span className="set-label">Program:</span>
-            <input className="input grow" placeholder="C:\path\to\agent.exe" value={s.customProgram} onChange={(e) => set({ customProgram: e.target.value.trim().replace(/^"|"$/g, "") })} onBlur={check} />
+            <input className="input grow" placeholder={IS_WIN ? "C:\\path\\to\\agent.exe" : "/path/to/agent"} value={s.customProgram} onChange={(e) => set({ customProgram: e.target.value.trim().replace(/^"|"$/g, "") })} onBlur={check} />
           </label>
           <label className="set-row">
             <span className="set-label">Arguments:</span>

@@ -403,7 +403,72 @@ fn register_window_repo(window: WebviewWindow, state: State<OpenProjects>, path:
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// macOS/Linux apps started from the Dock or Finder get a minimal PATH (/usr/bin:/bin:...), not the
+/// one the user's shell sets up, so git from Homebrew or agents in ~/.local/bin would not be found
+/// and scripts with `#!/usr/bin/env node` would fail. Take PATH from the user's login shell once,
+/// at startup, and add the usual install folders.
+#[cfg(not(windows))]
+fn adopt_login_shell_path() {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut from_shell = String::new();
+    if let Ok(mut child) = Command::new(&shell)
+        .args(["-ilc", "printf '__GV_PATH__%s__GV_PATH__' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = child.kill();
+                    break;
+                }
+            }
+        }
+        let mut out = String::new();
+        if let Some(mut so) = child.stdout.take() {
+            let _ = so.read_to_string(&mut out);
+        }
+        let _ = child.wait();
+        if let Some(rest) = out.split("__GV_PATH__").nth(1) {
+            from_shell = rest.to_string();
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut dirs: Vec<String> = Vec::new();
+    for d in from_shell
+        .split(':')
+        .chain(std::env::var("PATH").unwrap_or_default().split(':').collect::<Vec<_>>())
+        .map(String::from)
+        .chain(
+            [
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin",
+                "/bin",
+                "/usr/sbin",
+                "/sbin",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        )
+        .chain([format!("{home}/.local/bin"), format!("{home}/.grok/bin")])
+    {
+        if !d.is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    // SAFETY: called first thing in run(), before Tauri or any other thread starts.
+    unsafe { std::env::set_var("PATH", dirs.join(":")) };
+}
+
 pub fn run() {
+    #[cfg(not(windows))]
+    adopt_login_shell_path();
     tauri::Builder::default()
         // Second launch (`gitviewer C:\repo`) opens a window in the running instance instead.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
