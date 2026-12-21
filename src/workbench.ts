@@ -13,6 +13,10 @@ export interface DiffRequest {
   title: string; // usually the file path
   left: DiffSide;
   right: DiffSide;
+  /** annotations key (see pr/annotations.ts): review threads / AI notes to show in this diff */
+  annotations?: string;
+  /** where contents come from when not from the local repository (e.g. the GitHub API) */
+  load?: (side: DiffSide) => Promise<{ content: string; binary: boolean; exists: boolean }>;
 }
 
 export type EditorTab =
@@ -28,7 +32,7 @@ export interface GitTab {
   render?: () => React.ReactNode; // log/console are built in
 }
 
-export type LeftTool = "project" | "commit" | null;
+export type LeftTool = "project" | "commit" | "pr" | null;
 
 interface WbState {
   tabs: EditorTab[];

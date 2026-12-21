@@ -1,7 +1,8 @@
 // JetBrains-style diff viewer tab (Monaco diff editor).
 // Toolbar: prev/next difference (Shift+F7/F7), prev/next file (Alt+Shift+Left/Right), viewer mode,
 // whitespace mode, collapse unchanged, jump to source (F4).
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { monaco, languageFor, EDITOR_OPTIONS } from "./monaco";
 import { repo } from "../store";
 import { WORKING } from "../git/repo";
@@ -9,6 +10,8 @@ import { backend } from "../backend";
 import { openFile, updateDiffIndex, type DiffRequest } from "../workbench";
 import { showMenu } from "../ui/overlays";
 import { Icon } from "../ui/Icon";
+import { getAnnotations, subscribeAnnotations, annotationsVersion } from "../pr/annotations";
+import { ThreadView } from "../pr/ThreadView";
 
 type Ws = "none" | "trim";
 interface Prefs {
@@ -20,12 +23,22 @@ const loadPrefs = (): Prefs => ({ sideBySide: true, ws: "none", collapse: false,
 
 let modelSeq = 0;
 
-export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: DiffRequest[]; index: number }) {
+export interface DiffFocus {
+  side: "left" | "right";
+  start: number;
+  end: number;
+}
+
+export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId: string; chain: DiffRequest[]; index: number; focus?: DiffFocus | null; hideToolbar?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const edRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [info, setInfo] = useState<{ binary?: boolean; identical?: boolean; changes: number; error?: string }>({ changes: 0 });
   const req = chain[index];
+  const [modelSeqState, setModelSeqState] = useState(0);
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  const annVersion = useSyncExternalStore(subscribeAnnotations, annotationsVersion);
 
   useEffect(() => {
     localStorage.setItem("diff.prefs", JSON.stringify(prefs));
@@ -71,7 +84,8 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
     (async () => {
       setInfo({ changes: 0 });
       try {
-        const [l, r] = await Promise.all([repo().fileAt(req.left.rev, req.left.path), repo().fileAt(req.right.rev, req.right.path)]);
+        const load = req.load ?? ((sd: DiffRequest["left"]) => repo().fileAt(sd.rev, sd.path));
+        const [l, r] = await Promise.all([load(req.left), load(req.right)]);
         if (cancelled || !edRef.current) return;
         if (l.binary || r.binary) {
           setInfo({ binary: true, changes: 0 });
@@ -86,6 +100,7 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
         edRef.current.setModel({ original, modified });
         old?.original.dispose();
         old?.modified.dispose();
+        setModelSeqState(id);
         const editable = req.right.rev === WORKING;
         edRef.current.getModifiedEditor().updateOptions({ readOnly: !editable });
         if (editable) {
@@ -101,6 +116,7 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
         // jump to first change once computed
         const once = edRef.current.onDidUpdateDiff(() => {
           once.dispose();
+          if (focusRef.current) return; // a walkthrough decides where to look
           const ch = edRef.current?.getLineChanges();
           if (ch?.length) edRef.current!.revealLineInCenter(Math.max(1, ch[0].modifiedStartLineNumber));
         });
@@ -113,6 +129,91 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
       saveSubs.forEach((s) => s.dispose());
     };
   }, [req.left.rev, req.left.path, req.right.rev, req.right.path]);
+
+  // Annotation threads (PR review comments, AI notes) as view zones below their lines.
+  useEffect(() => {
+    const ed = edRef.current;
+    if (!ed || !req.annotations || !modelSeqState) return;
+    const list = getAnnotations(req.annotations, req.right.path || req.left.path).filter((a) => !a.outdated);
+    if (!list.length) return;
+    const cleanups: (() => void)[] = [];
+    for (const side of ["left", "right"] as const) {
+      const e = side === "left" ? ed.getOriginalEditor() : ed.getModifiedEditor();
+      const lineCount = e.getModel()?.getLineCount() ?? 0;
+      const items = list.filter((a) => a.side === side && a.line <= lineCount);
+      if (!items.length) continue;
+      // explained ranges get a thin accent band in the gutter, tying the prose to its code
+      const bands = e.createDecorationsCollection(
+        items
+          .filter((a) => a.kind === "explanation")
+          .map((a) => ({ range: new monaco.Range(a.startLine ?? a.line, 1, a.line, 1), options: { isWholeLine: true, linesDecorationsClassName: "ai-range-gutter" } })),
+      );
+      cleanups.push(() => bands.clear());
+      const zones: { id: string; root: Root; ro: ResizeObserver }[] = [];
+      const inners: HTMLElement[] = [];
+      // threads wrap within the visible width of their editor pane
+      const fit = () => {
+        const li = e.getLayoutInfo();
+        const w = Math.max(240, Math.min(760, li.width - li.contentLeft - li.verticalScrollbarWidth - 8));
+        inners.forEach((el) => (el.style.width = w + "px"));
+      };
+      const layoutSub = e.onDidLayoutChange(fit);
+      e.changeViewZones((acc) => {
+        for (const a of items) {
+          const dom = document.createElement("div");
+          dom.className = "diff-zone";
+          const inner = document.createElement("div");
+          inner.className = "diff-zone-inner";
+          dom.appendChild(inner);
+          inners.push(inner);
+          const root = createRoot(inner);
+          root.render(<ThreadView a={a} />);
+          const above = a.kind === "explanation";
+          const zone: monaco.editor.IViewZone = { afterLineNumber: above ? Math.max(0, (a.startLine ?? a.line) - 1) : a.line, heightInPx: 80, domNode: dom };
+          const id = acc.addZone(zone);
+          // size the zone to its content once rendered (and whenever it changes)
+          const ro = new ResizeObserver(() => {
+            const ih = inner.offsetHeight;
+            const h = ih ? ih + 8 : 0;
+            if (Math.abs((zone.heightInPx ?? 0) - h) > 1) {
+              zone.heightInPx = h;
+              e.changeViewZones((a2) => a2.layoutZone(id));
+            }
+          });
+          ro.observe(inner);
+          zones.push({ id, root, ro });
+        }
+      });
+      fit();
+      cleanups.push(() => {
+        layoutSub.dispose();
+        e.changeViewZones((acc) => zones.forEach((z) => acc.removeZone(z.id)));
+        zones.forEach((z) => {
+          z.ro.disconnect();
+          setTimeout(() => z.root.unmount());
+        });
+      });
+    }
+    return () => cleanups.forEach((c) => c());
+  }, [modelSeqState, req.annotations, req.left.path, req.right.path, annVersion]);
+
+  // Highlight and reveal a line range (used by guided walkthroughs).
+  useEffect(() => {
+    const ed = edRef.current;
+    if (!ed || !focus || !modelSeqState) return;
+    const e = focus.side === "left" ? ed.getOriginalEditor() : ed.getModifiedEditor();
+    const coll = e.createDecorationsCollection([
+      { range: new monaco.Range(focus.start, 1, focus.end, 1), options: { isWholeLine: true, className: "ai-focus-line", linesDecorationsClassName: "ai-focus-gutter" } },
+    ]);
+    const reveal = () => e.revealLinesInCenter(focus.start, focus.end);
+    const t = window.setTimeout(reveal, 60);
+    const sub = ed.onDidUpdateDiff(reveal); // diff alignment shifts lines once computed
+    return () => {
+      window.clearTimeout(t);
+      sub.dispose();
+      coll.clear();
+    };
+  }, [modelSeqState, focus?.side, focus?.start, focus?.end]);
 
   const goDiff = (dir: 1 | -1) => {
     const ed = edRef.current;
@@ -148,7 +249,7 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
     if (e.key === "F7") goDiff(e.shiftKey ? -1 : 1);
     else if (e.altKey && e.shiftKey && e.key === "ArrowLeft") goFile(-1);
     else if (e.altKey && e.shiftKey && e.key === "ArrowRight") goFile(1);
-    else if (e.key === "F4") jumpToSource();
+    else if (e.key === "F4" && !req.load) jumpToSource();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -157,14 +258,14 @@ export function DiffViewer({ tabId, chain, index }: { tabId: string; chain: Diff
   const wsLabel = { none: "Do not ignore", trim: "Trim whitespaces" }[prefs.ws];
   return (
     <div className="col grow" style={{ height: "100%" }} onKeyDownCapture={onKey}>
-      <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)", height: 34 }}>
+      <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)", height: 34, display: hideToolbar ? "none" : undefined }}>
         <button className="tbtn" title="Previous Difference (Shift+F7)" onClick={() => goDiff(-1)}><Icon name="previousOccurence" /><span style={{ display: "none" }}>↑</span></button>
         <button className="tbtn" title="Next Difference (F7)" onClick={() => goDiff(1)}><Icon name="nextOccurence" /></button>
         <span className="tsep" />
         <button className="tbtn" title="Compare Previous File (Alt+Shift+Left)" disabled={index === 0} onClick={() => goFile(-1)}><Icon name="back" /></button>
         <button className="tbtn" title="Compare Next File (Alt+Shift+Right)" disabled={index >= chain.length - 1} onClick={() => goFile(1)}><Icon name="forward" /></button>
         {chain.length > 1 && <span className="dim" style={{ padding: "0 4px" }}>{index + 1}/{chain.length}</span>}
-        <button className="tbtn" title="Jump to Source (F4)" onClick={jumpToSource}><Icon name="editSource" /></button>
+        <button className="tbtn" title="Jump to Source (F4)" disabled={!!req.load} onClick={jumpToSource}><Icon name="editSource" /></button>
         <span className="tsep" />
         <button
           className="tbtn"

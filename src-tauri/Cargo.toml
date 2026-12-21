@@ -2,7 +2,7 @@
 name = "gitviewer"
 version = "0.1.0"
 description = "GitViewer - a Git-centric IDE modelled after the JetBrains Git integration"
-authors = ["you"]
+authors = ["Pavel Bernshtam"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

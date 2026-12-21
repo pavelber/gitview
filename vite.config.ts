@@ -20,29 +20,99 @@ const host = process.env.TAURI_DEV_HOST;
  * without a CORS preflight that this server does not answer.
  */
 function devBridge(): Plugin {
-  const commands: Record<string, (a: any) => Promise<any>> = {
-    git_run: (a) =>
-      new Promise((resolve) => {
-        const child = spawn("git", a.args, {
-          cwd: a.cwd,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LANG: "C.UTF-8", ...(a.env || {}) },
-          windowsHide: true,
+  const jobs = new Map<string, () => void>();
+  const winQuote = (s: string) => '"' + String(s).replace(/"/g, '""') + '"';
+  const procRun = (a: any, extraEnv: Record<string, string> = {}): Promise<any> =>
+    new Promise((resolve) => {
+      const program: string = a.program;
+      const needShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(program);
+      let child: any;
+      try {
+        child = needShell
+          ? spawn(winQuote(program), (a.args || []).map(winQuote), {
+              cwd: a.cwd,
+              env: { ...process.env, ...extraEnv, ...(a.env || {}) },
+              windowsHide: true,
+              shell: true,
+            })
+          : spawn(program, a.args || [], {
+              cwd: a.cwd,
+              env: { ...process.env, ...extraEnv, ...(a.env || {}) },
+              windowsHide: true,
+            });
+      } catch (e: any) {
+        resolve({ code: -1, stdout: "", stderr: `Failed to start ${program}: ${e.message}`, timedOut: false, killed: false });
+        return;
+      }
+      const out: any[] = [];
+      const err: any[] = [];
+      let timedOut = false;
+      let killed = false;
+      let done = false;
+      let timer: any = null;
+      const finish = (r: any) => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (a.jobId) jobs.delete(a.jobId);
+        resolve(r);
+      };
+      child.stdout.on("data", (d: any) => out.push(d));
+      child.stderr.on("data", (d: any) => err.push(d));
+      child.on("error", (e: any) =>
+        finish({ code: -1, stdout: "", stderr: `Failed to start ${program}: ${e.message}`, timedOut: false, killed: false }),
+      );
+      child.stdin.on("error", () => {});
+      if (a.input != null) child.stdin.end(a.input);
+      else child.stdin.end();
+      // Kill the whole tree (shell / .cmd shims run the real program as a grandchild).
+      const killTree = () => {
+        if (process.platform === "win32" && child.pid) spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true });
+        else child.kill();
+      };
+      if (a.jobId)
+        jobs.set(a.jobId, () => {
+          killed = true;
+          killTree();
         });
-        const out: any[] = [];
-        const err: any[] = [];
-        child.stdout.on("data", (d: any) => out.push(d));
-        child.stderr.on("data", (d: any) => err.push(d));
-        child.on("error", (e: any) => resolve({ code: -1, stdout: "", stderr: "Failed to start git: " + e.message }));
-        if (a.input != null) child.stdin.end(a.input);
-        else child.stdin.end();
-        child.on("close", (code: number) =>
-          resolve({
-            code,
-            stdout: Buffer.concat(out).toString("utf8"),
-            stderr: Buffer.concat(err).toString("utf8"),
-          }),
-        );
-      }),
+      if (a.timeoutMs != null)
+        timer = setTimeout(() => {
+          timedOut = true;
+          killTree();
+        }, a.timeoutMs);
+      child.on("close", (code: number | null) =>
+        finish({
+          code: code ?? -1,
+          stdout: Buffer.concat(out).toString("utf8"),
+          stderr: Buffer.concat(err).toString("utf8"),
+          timedOut,
+          killed,
+        }),
+      );
+    });
+  const commands: Record<string, (a: any) => Promise<any>> = {
+    proc_run: (a) => procRun(a),
+    proc_kill: async (a) => {
+      const k = jobs.get(a.jobId);
+      if (!k) return false;
+      k();
+      return true;
+    },
+    sys_env: async (a) => {
+      const res: Record<string, string | null> = {};
+      const keys = Object.keys(process.env);
+      for (const n of a.names || []) {
+        let v = process.env[n];
+        if (v === undefined && process.platform === "win32") {
+          const k = keys.find((x: string) => x.toLowerCase() === String(n).toLowerCase());
+          if (k) v = process.env[k];
+        }
+        res[n] = v ?? null;
+      }
+      return res;
+    },
+    git_run: (a) =>
+      procRun({ ...a, program: a.program || "git" }, { GIT_TERMINAL_PROMPT: "0", LANG: "C.UTF-8" }),
     read_text_file: async (a) => {
       if (!fs.existsSync(a.path)) return { content: "", binary: false, size: 0, exists: false };
       const buf: Buffer = fs.readFileSync(a.path);

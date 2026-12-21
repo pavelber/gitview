@@ -16,9 +16,18 @@ import { backend } from "./backend";
 import { dispatchShortcut, registerShortcut } from "./actions/registry";
 import { openProject } from "./project/openProject";
 import { initGitActions, showBranchesPopup, showVcsMenu, actions } from "./actions/gitActions";
+import { PullRequestsWindow, chooseRepo } from "./pr/PullRequestsWindow";
+import { PrIcon } from "./pr/common";
+import { parseRepoInput } from "./github/api";
+import { checkGit, type GitCheck } from "./system/git";
+import { GitMissing } from "./system/GitMissing";
+import { openSettings } from "./settings/SettingsDialog";
+import { installDetailShortcuts } from "./pr/ai/ui";
 
 export default function App() {
   const r = useApp((s) => s.repo);
+  const [prOnly, setPrOnly] = React.useState(false);
+  const [git, setGit] = React.useState<GitCheck | null>(null);
   useEffect(() => {
     initGitActions();
     startPolling();
@@ -29,6 +38,9 @@ export default function App() {
       setTimeout(() => emit("editor:annotate", p), 50);
     });
     (async () => {
+      const g = await checkGit();
+      setGit(g);
+      if (!g.ok) return;
       // Project windows get their repository in the URL (?repo=); the first window takes the
       // command-line path, else reopens the last project (JetBrains "reopen last project").
       const fromUrl = new URLSearchParams(location.search).get("repo");
@@ -48,13 +60,39 @@ export default function App() {
     registerShortcut("Alt+1", () => toggleLeft("project"));
     registerShortcut("Alt+0", () => toggleLeft("commit"));
     registerShortcut("Alt+9", () => toggleGitWindow());
+    registerShortcut("Ctrl+Alt+S", () => void openSettings());
+    installDetailShortcuts();
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   return (
     <div className="app">
       <Header />
-      {r ? <Workspace /> : <NoRepo />}
+      {r ? (
+        <Workspace />
+      ) : prOnly ? (
+        <PrWorkspace />
+      ) : git && !git.ok ? (
+        <GitMissing
+          check={git}
+          onRetry={async () => {
+            const g = await checkGit();
+            setGit(g);
+            const p = new URLSearchParams(location.search).get("repo") || localStorage.getItem("lastRepo");
+            if (g.ok && p) await openRepository(p).catch(() => {});
+          }}
+          onPullRequests={async () => {
+            const g = await chooseRepo(parseRepoInput(localStorage.getItem("pr.repo:") || ""));
+            if (!g) return;
+            localStorage.setItem("pr.repo:", `${g.host}/${g.owner}/${g.name}`);
+            setPrOnly(true);
+          }}
+        />
+      ) : git ? (
+        <NoRepo onPullRequests={() => setPrOnly(true)} />
+      ) : (
+        <div className="welcome" />
+      )}
       <StatusBar />
       <OverlayHost />
       <Progress />
@@ -145,7 +183,7 @@ function Workspace() {
         <Split dir="v" initial={330} second persistKey="bottom" min={120}>
           <div className="workspace-top">
             <Split dir="h" initial={300} persistKey="left" min={150}>
-              {left === "project" ? <ProjectView /> : left === "commit" ? <CommitToolWindow /> : null}
+              {left === "project" ? <ProjectView /> : left === "commit" ? <CommitToolWindow /> : left === "pr" ? <PullRequestsWindow /> : null}
               <EditorArea />
             </Split>
           </div>
@@ -165,6 +203,9 @@ function Stripe({ left, bottom }: { left: LeftTool; bottom: boolean }) {
       </div>
       <div className={"sbtn" + (left === "commit" ? " active" : "")} title={`Commit (Alt+0)${changes ? ` — ${changes} changes` : ""}`} onClick={() => toggleLeft("commit")}>
         <Icon name="toolwindows/commit" size={20} />
+      </div>
+      <div className={"sbtn" + (left === "pr" ? " active" : "")} title="Pull Requests" onClick={() => toggleLeft("pr")}>
+        <PrIcon size={20} color="currentColor" />
       </div>
       <div className="fill" />
       <div className={"sbtn" + (bottom ? " active" : "")} title="Git (Alt+9)" onClick={() => toggleGitWindow()}>
@@ -233,7 +274,23 @@ function StatusBar() {
   );
 }
 
-function NoRepo() {
+/** Pull requests without a local repository: everything comes from the GitHub API. */
+function PrWorkspace() {
+  return (
+    <div className="body">
+      <div className="workspace">
+        <div className="workspace-top">
+          <Split dir="h" initial={380} persistKey="left-pr" min={250}>
+            <PullRequestsWindow />
+            <EditorArea />
+          </Split>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NoRepo({ onPullRequests }: { onPullRequests: () => void }) {
   const recent = useApp((s) => s.recent);
   return (
     <div className="welcome" style={{ flex: 1 }}>
@@ -245,6 +302,17 @@ function NoRepo() {
           </button>
           <button className="btn" onClick={() => actions.cloneDialog()}>
             Get from VCS...
+          </button>
+          <button
+            className="btn"
+            onClick={async () => {
+              const g = await chooseRepo(parseRepoInput(localStorage.getItem("pr.repo:") || ""));
+              if (!g) return;
+              localStorage.setItem("pr.repo:", `${g.host}/${g.owner}/${g.name}`);
+              onPullRequests();
+            }}
+          >
+            Pull Requests...
           </button>
         </div>
         {recent.length > 0 && <div className="dim" style={{ marginTop: 12 }}>Recent projects</div>}

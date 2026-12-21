@@ -12,14 +12,15 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
 - **React 19 + TypeScript + Vite** UI (`src/`). No UI framework / CSS library: plain CSS in
   `src/styles/app.css` (JetBrains New UI Dark colors as CSS variables).
 - **Monaco** for the editor and diff (`src/editor/`), core + Monarch highlighting only.
-- **git CLI** for everything (`src/git/repo.ts`).
+- **git CLI** for everything (`src/git/repo.ts`): the git installed on the machine, found on PATH or in
+  standard install folders (`src/system/git.ts`); without it the app shows install instructions.
 - `npm run dev` runs the UI in a normal browser with a dev bridge (vite.config.ts) that
   implements the same Rust commands, so the UI can be tested without Tauri.
 
 ## Source layout
 | Path | What |
 |---|---|
-| `src/backend.ts` | bridge to Rust commands (or dev bridge) |
+| `src/backend.ts` | bridge to Rust commands (or dev bridge): `git_run`, `proc_run`/`proc_kill` (any program, timeout, cancel, kills the process tree), `sys_env`, files |
 | `src/git/repo.ts` | `Repo` class: every git operation + parsers. `WORKING`, `INDEX`, `EMPTY` pseudo-revisions for `fileAt` |
 | `src/git/types.ts` | shared types (Commit, Branch, StatusFile, FileChange, Stash, …) |
 | `src/git/graph.ts` | commit graph lane layout (`layoutGraph(commits) -> GraphRow[]`, `graphColor(i)`) |
@@ -36,6 +37,12 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
 | `src/project/ProjectView.tsx` | Project tool window |
 | `src/log/*` | Git tool window › Log tab |
 | `src/commit/*` | Commit tool window (Commit + Stash tabs) |
+| `src/system/programs.ts`, `src/system/git.ts`, `src/system/GitMissing.tsx` | finding installed programs (PATH + known install folders), git detection, "Git is required" screen |
+| `src/github/api.ts` | GitHub REST client (fetch, no `gh`): repo detection/parsing, PRs, reviews, comments, checks, files (with patches), file contents |
+| `src/github/auth.ts` | GitHub token: entered by hand, else the one git's credential helper already has (`git credential fill`, memory only), else anonymous |
+| `src/settings/SettingsDialog.tsx` | Settings (Ctrl+Alt+S): Version Control › Git / GitHub, Tools › AI Explanations |
+| `src/pr/ai/*` | AI explanations of PRs, written by a coding agent installed on the machine (Claude Code / Codex CLI / Grok Build (formerly Cursor Agent) / custom command; never an LLM API): `agents.ts` detection + sign-in checks + adapters, `prompt.ts` (numbered diff), `types.ts` (JSON schema contract), `normalize.ts` (validates anchors against hunks), `store.ts` (jobs, cancel, disk cache per head+language), `ReviewGuide.tsx` (Map / Route / Files), `ChangeMap.tsx`, `ExplainBlock.tsx` (notes in diffs) |
+| `src/pr/*` | Pull Requests tool window, PR Overview tab, PR model (`model.ts`), annotation layer (`annotations.ts`: GitHub threads now, drafts/AI later, rendered as view zones by `DiffViewer` via `DiffRequest.annotations`) |
 | `src/history/*`, `src/compare/*`, `src/dialogs/*`, `src/branches/*` | feature UIs |
 
 ## Conventions

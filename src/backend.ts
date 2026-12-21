@@ -7,6 +7,25 @@ export interface ProcResult {
   stderr: string;
 }
 
+export interface RunResult extends ProcResult {
+  timedOut: boolean;
+  killed: boolean;
+}
+
+export interface RunOptions {
+  cwd: string;
+  input?: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+  /** lets procKill() stop the process */
+  jobId?: string;
+}
+
+/** Program used for git: "git" (from PATH) until system/git.ts resolves an absolute path. */
+let gitProgram = "git";
+export const setGitProgram = (p: string) => (gitProgram = p);
+export const getGitProgram = () => gitProgram;
+
 export interface FileContent {
   content: string;
   binary: boolean;
@@ -33,7 +52,12 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
 
 export const backend = {
   gitRun: (cwd: string, args: string[], input?: string, env?: Record<string, string>) =>
-    call<ProcResult>("git_run", { cwd, args, input: input ?? null, env: env ?? null }),
+    call<ProcResult>("git_run", { cwd, args, input: input ?? null, env: env ?? null, program: gitProgram }),
+  /** Run any program (absolute path or bare name). Never throws for a failed start: code -1. */
+  procRun: (program: string, args: string[], o: RunOptions) =>
+    call<RunResult>("proc_run", { program, args, cwd: o.cwd, input: o.input ?? null, env: o.env ?? null, timeoutMs: o.timeoutMs ?? null, jobId: o.jobId ?? null }),
+  procKill: (jobId: string) => call<boolean>("proc_kill", { jobId }),
+  sysEnv: (names: string[]) => call<Record<string, string | null>>("sys_env", { names }),
   readTextFile: (path: string) => call<FileContent>("read_text_file", { path }),
   writeTextFile: (path: string, content: string) => call<void>("write_text_file", { path, content }),
   listDir: (path: string) => call<{ name: string; isDir: boolean }[]>("list_dir", { path }),
@@ -53,6 +77,14 @@ export const backend = {
   /** Tell the native side which repository this window shows (null = none). */
   async registerWindowRepo(path: string | null) {
     if (isTauri) await call<void>("register_window_repo", { path });
+  },
+  /** Open a web link in the system browser. */
+  async openUrl(url: string) {
+    if (!/^https?:\/\//i.test(url)) return;
+    if (isTauri) {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
+    } else window.open(url, "_blank", "noopener");
   },
   async setWindowTitle(title: string) {
     document.title = title;

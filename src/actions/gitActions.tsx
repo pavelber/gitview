@@ -3,6 +3,7 @@
 // The exported names/signatures of `actions`, initGitActions, showBranchesPopup, showVcsMenu are a
 // contract used by other modules.
 import type { ProcResult } from "../backend";
+import { openSettings } from "../settings/SettingsDialog";
 import { backend } from "../backend";
 import { EMPTY, INDEX, WORKING } from "../git/repo";
 import type { Branch, Commit, StatusFile } from "../git/types";
@@ -1146,6 +1147,8 @@ export function showVcsMenu(anchor: Rect): void {
         { text: "Open...", action: openFolder },
         { text: "Get from VCS...", action: cloneDialog },
         ...(getState().recent.length ? [{ text: "Recent Projects", children: recentItems().slice(2) } as MenuItem] : []),
+        "-",
+        { text: "Settings...", shortcut: "Ctrl+Alt+S", action: () => openSettings() },
       ],
     },
     ...git,
