@@ -1,6 +1,7 @@
 // Overlay host: context menus, popups, modal dialogs and notification balloons.
 import { isMod, keyLabel } from "../system/keys";
 import { DialogFooter } from "./DialogFooter";
+import { observable } from "../util/observable";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./Icon";
 
@@ -10,28 +11,16 @@ interface Overlay {
   id: number;
   render: () => React.ReactNode;
 }
-let overlays: Overlay[] = [];
+const overlays = observable<Overlay[]>([]);
 let seq = 0;
-const listeners = new Set<() => void>();
-const emit = () => listeners.forEach((l) => l());
 function addOverlay(render: () => React.ReactNode) {
   const id = ++seq;
-  overlays = [...overlays, { id, render }];
-  emit();
-  return () => {
-    overlays = overlays.filter((o) => o.id !== id);
-    emit();
-  };
+  overlays.set([...overlays.get(), { id, render }]);
+  return () => overlays.set(overlays.get().filter((o) => o.id !== id));
 }
 
 export function OverlayHost() {
-  const list = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => overlays,
-  );
+  const list = useSyncExternalStore(overlays.subscribe, overlays.get);
   return (
     <>
       {list.map((o) => (
@@ -443,33 +432,23 @@ export interface Notification {
   actions?: { text: string; run: () => void }[];
   time: number;
 }
-let balloons: Notification[] = [];
+const balloons = observable<Notification[]>([]);
 export const notificationLog: Notification[] = [];
-const bListeners = new Set<() => void>();
-const bEmit = () => bListeners.forEach((l) => l());
 
 export function notify(n: Omit<Notification, "id" | "time">) {
   const item = { ...n, id: ++seq, time: Date.now() };
-  balloons = [...balloons, item].slice(-5);
   notificationLog.unshift(item);
   if (notificationLog.length > 200) notificationLog.length = 200;
-  bEmit();
+  balloons.set([...balloons.get(), item].slice(-5));
   const ttl = n.type === "error" || n.actions?.length ? 15000 : 6000;
   window.setTimeout(() => dismiss(item.id), ttl);
 }
 function dismiss(id: number) {
-  balloons = balloons.filter((b) => b.id !== id);
-  bEmit();
+  balloons.set(balloons.get().filter((b) => b.id !== id));
 }
 
 function Balloons() {
-  const list = useSyncExternalStore(
-    (cb) => {
-      bListeners.add(cb);
-      return () => bListeners.delete(cb);
-    },
-    () => balloons,
-  );
+  const list = useSyncExternalStore(balloons.subscribe, balloons.get);
   return (
     <div className="balloons" role="region" aria-label="Notifications" aria-live="polite">
       {list.map((b) => (

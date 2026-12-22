@@ -1,4 +1,5 @@
 // "Annotate with Git Blame" gutter shown to the left of the editor, like JetBrains.
+import { stored } from "../util/stored";
 import React, { useEffect, useMemo, useState } from "react";
 import { monaco } from "./monaco";
 import { repo, useApp } from "../store";
@@ -24,7 +25,7 @@ export function BlameGutter({ editor, path, rev, onClose }: { editor: monaco.edi
   const [modelVersion, setModelVersion] = useState(0);
   const [, setScrollTick] = useState(0);
   const [hover, setHover] = useState<string | null>(null);
-  const [opts, setOpts] = useState<Opts>(() => JSON.parse(localStorage.getItem("blame.opts") || '{"author":true,"date":true,"hash":false}'));
+  const [opts, setOpts] = useState<Opts>(() => stored("blame.opts", { author: true, date: true, hash: false }));
   const refsVersion = useApp((s) => s.refsVersion);
 
   useEffect(() => {

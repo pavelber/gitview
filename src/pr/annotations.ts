@@ -6,6 +6,8 @@
 // (left = base version, right = head version) and a line range on that side. `hunkHash` lets
 // a source re-anchor its notes when the PR is rebased and line numbers move.
 
+import { observable } from "../util/observable";
+
 export type AnnotationSource = "github" | "draft" | "ai";
 export type AnnotationKind = "comment" | "summary" | "explanation" | "risk" | "question";
 
@@ -45,14 +47,12 @@ export interface Annotation {
 type Key = string; // e.g. "github.com/owner/repo#12"
 
 const store = new Map<Key, Map<AnnotationSource, Annotation[]>>();
-const listeners = new Set<() => void>();
-let version = 0;
+const version = observable(0);
 
 export function setAnnotations(key: Key, source: AnnotationSource, list: Annotation[]) {
   if (!store.has(key)) store.set(key, new Map());
   store.get(key)!.set(source, list);
-  version++;
-  listeners.forEach((l) => l());
+  version.set(version.get() + 1);
 }
 
 export function getAnnotations(key: Key, path?: string): Annotation[] {
@@ -60,10 +60,5 @@ export function getAnnotations(key: Key, path?: string): Annotation[] {
   return path === undefined ? all : all.filter((a) => a.path === path);
 }
 
-export function subscribeAnnotations(fn: () => void) {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-}
-export const annotationsVersion = () => version;
+export const subscribeAnnotations = version.subscribe;
+export const annotationsVersion = version.get;

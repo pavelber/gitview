@@ -8,6 +8,7 @@
 import { backend, getGitProgram } from "../backend";
 import { gitStatus } from "../system/git";
 import { sysEnv, tempDir, IS_WIN } from "../system/programs";
+import { observable } from "../util/observable";
 
 export type TokenSource = "manual" | "git";
 export interface Auth {
@@ -18,19 +19,10 @@ export interface Auth {
 }
 
 const manualKey = (host: string) => `gh.token:${host}`;
-const listeners = new Set<() => void>();
-let version = 0;
-export const onAuthChange = (fn: () => void) => {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-};
-export const authVersion = () => version;
-const changed = () => {
-  version++;
-  listeners.forEach((f) => f());
-};
+const version = observable(0);
+export const onAuthChange = version.subscribe;
+export const authVersion = version.get;
+const changed = () => version.set(version.get() + 1);
 
 const resolved = new Map<string, Auth | null>();
 const pending = new Map<string, Promise<Auth | null>>();

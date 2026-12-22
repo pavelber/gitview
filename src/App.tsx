@@ -7,6 +7,7 @@ import "./styles/app.css";
 import { OverlayHost, notify } from "./ui/overlays";
 import { useApp, openRepository, startPolling, getState, refreshAll } from "./store";
 import { useWb, wbState, requestCloseTab, toggleLeft, toggleGitWindow, showGitTab, closeGitTab, openFileRevision, emit, on, type LeftTool } from "./workbench";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Split } from "./ui/Split";
 import { EditorArea } from "./editor/EditorArea";
 import { ProjectView } from "./project/ProjectView";
@@ -195,11 +196,15 @@ function Workspace() {
         <Split dir="v" initial={330} second persistKey="bottom" min={120}>
           <div className="workspace-top">
             <Split dir="h" initial={300} persistKey="left" min={150}>
-              {left === "project" ? <ProjectView /> : left === "commit" ? <CommitToolWindow /> : left === "pr" ? <PullRequestsWindow /> : null}
+              {left ? <ErrorBoundary key={left}>{left === "project" ? <ProjectView /> : left === "commit" ? <CommitToolWindow /> : <PullRequestsWindow />}</ErrorBoundary> : null}
               <EditorArea />
             </Split>
           </div>
-          {bottom ? <GitToolWindow /> : null}
+          {bottom ? (
+            <ErrorBoundary>
+              <GitToolWindow />
+            </ErrorBoundary>
+          ) : null}
         </Split>
       </div>
     </div>
@@ -303,7 +308,9 @@ function PrWorkspace() {
       <div className="workspace">
         <div className="workspace-top">
           <Split dir="h" initial={380} persistKey="left-pr" min={250}>
-            <PullRequestsWindow />
+            <ErrorBoundary>
+              <PullRequestsWindow />
+            </ErrorBoundary>
             <EditorArea />
           </Split>
         </div>

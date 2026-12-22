@@ -234,7 +234,7 @@ function FileHistory({ path, tabId }: { path: string; tabId: string }) {
               {detailsPane}
             </Split>
             <div className="col grow" style={{ height: "100%" }}>
-              {current ? <DiffViewer tabId={tabId + ":preview"} chain={chain} index={0} /> : <div className="welcome">Select a revision</div>}
+              {current ? <DiffViewer onIndex={() => {}} chain={chain} index={0} /> : <div className="welcome">Select a revision</div>}
             </div>
           </Split>
         ) : (

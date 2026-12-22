@@ -77,3 +77,7 @@ test("every size, dialog footer and icon comes from the shared styles", () => {
   assert.deepEqual(files.filter((f) => f !== "src/ui/DialogFooter.tsx" && /className="dfooter"/.test(text.get(f))), []);
   assert.deepEqual(files.filter((f) => /[⚠⛔❓ℹ]/u.test(text.get(f))), []);
 });
+
+test("stored settings are read through stored(), which survives damaged values", () => {
+  assert.deepEqual(files.filter((f) => f !== "src/util/stored.ts" && /JSON\.parse\(\s*localStorage/.test(text.get(f))), []);
+});

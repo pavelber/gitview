@@ -22,6 +22,8 @@ import {
   mergeBase,
   fileAtCommit,
 } from "../github/api";
+import { askMenu } from "./ai/ask";
+import { prKey } from "./nav";
 import { setAnnotations, type Annotation } from "./annotations";
 
 export interface PrFile {
@@ -48,8 +50,6 @@ export interface PrData {
   files: PrFile[];
   commits: GhCommit[];
 }
-
-export const prKey = (gh: GhRepo, n: number) => `${gh.host}/${gh.owner}/${gh.name}#${n}`;
 
 function kindOf(status: GhFile["status"]): ChangeKind {
   switch (status) {
@@ -122,17 +122,7 @@ export function diffChain(d: PrData, files: PrFile[], left = d.base, right = d.h
     left: { rev: f.kind === "added" ? EMPTY : left, path: f.orig ?? f.path, label: full ? `${d.pr.base.ref} (${left.slice(0, 8)})` : left.slice(0, 8) },
     right: { rev: f.kind === "deleted" ? EMPTY : right, path: f.path, label: full ? `#${d.pr.number} ${d.pr.head.ref} (${right.slice(0, 8)})` : right.slice(0, 8) },
     annotations: full ? d.key : undefined,
+    menu: (sel) => askMenu(d, sel, full),
     load,
   }));
-}
-
-// ------------------------------------------------------------------ viewed files
-
-const viewedKey = (d: PrData) => `pr.viewed:${d.key}`;
-/** path -> blob that was viewed. A file counts as viewed only while its blob is unchanged. */
-export function loadViewed(d: PrData): Record<string, string> {
-  return JSON.parse(localStorage.getItem(viewedKey(d)) || "{}");
-}
-export function saveViewed(d: PrData, v: Record<string, string>) {
-  localStorage.setItem(viewedKey(d), JSON.stringify(v));
 }

@@ -36,6 +36,11 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
 | `src/ui/a11y.ts` | `clickable`, `tab`, `option`: roles + keyboard for elements that are not buttons |
 | `src/ui/DialogFooter.tsx`, `src/ui/CopyCommand.tsx`, `src/ui/CommitList.tsx` | shared dialog buttons, command to copy, plain commit table |
 | `src/ui/ChangesTree.tsx` | `buildChangesNodes(items, idPrefix, groupByDir)` + `collectItems(nodes)` |
+| `src/ui/ErrorBoundary.tsx` | an error while drawing stays inside its panel; put every new tool window or tab in one |
+| `src/ui/Markdown.tsx`, `src/util/markdown.ts` | text of an agent as React elements, never as HTML |
+| `src/util/observable.ts` | a value with subscribers for `useSyncExternalStore` |
+| `src/util/stored.ts` | objects and lists from localStorage; damaged values give the defaults |
+| `src/pr/viewed.ts` | files marked as viewed, shared by the file tree and the review guide |
 | `src/ui/Split.tsx` | resizable split panes (`persistKey` remembers size) |
 | `src/ui/Icon.tsx` | `<Icon name="vcs/push"/>` resolves IntelliJ expui icons in `vendor/intellij-icons` (semantic aliases in `ICON_ALIASES`) |
 | `src/actions/registry.ts` | `registerMenu(id, provider)`, `buildMenu(id, ctx)`, `registerShortcut("Ctrl+K", fn)` |
@@ -52,8 +57,9 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
 | `src/github/api.ts` | GitHub REST client (fetch, no `gh`): repo detection/parsing, PRs, reviews, comments, checks, files (with patches), file contents |
 | `src/github/auth.ts` | GitHub token: entered by hand (kept in the system's credential store), else the one git's credential helper already has (`git credential fill`, memory only), else anonymous |
 | `src/settings/SettingsDialog.tsx` | Settings (Ctrl+Alt+S): Version Control › Git / GitHub, Tools › AI Explanations |
-| `src/pr/ai/*` | AI explanations of PRs, written by a coding agent installed on the machine (Claude Code / Codex CLI / Grok Build (formerly Cursor Agent) / custom command; never an LLM API): `agents.ts` detection + sign-in checks + adapters, `prompt.ts` (numbered diff), `types.ts` (JSON schema contract), `normalize.ts` (validates anchors against hunks), `store.ts` (jobs, cancel, disk cache per head+language), `ReviewGuide.tsx` (Map / Route / Files), `ChangeMap.tsx`, `ExplainBlock.tsx` (notes in diffs) |
-| `src/pr/*` | Pull Requests tool window, PR Overview tab, PR model (`model.ts`), annotation layer (`annotations.ts`: GitHub threads now, drafts/AI later, rendered as view zones by `DiffViewer` via `DiffRequest.annotations`) |
+| `src/pr/nav.ts` | which pull request and tab the tool window shows; `showPr(gh, n, tab)` opens it from anywhere |
+| `src/pr/ai/*` | AI explanations of PRs, written by a coding agent installed on the machine (Claude Code / Codex CLI / Grok Build (formerly Cursor Agent) / custom command; never an LLM API): `agents.ts` detection + sign-in checks + adapters, `prompt.ts` (numbered diff), `types.ts` (JSON schema contract), `normalize.ts` (validates anchors against hunks), `run.ts` (`runAgent`: one run in an empty folder, `Problem` = what went wrong + steps to fix it), `store.ts` (explanations: state, cancel, disk cache per head+language), `ask.ts` + `AskPanel.tsx` (questions: one conversation per PR, kept on disk), `refs.ts` (`path:R12` in answers → place in the diff), `ReviewGuide.tsx` + `GuideLists.tsx` (Map / Route / Files), `guideState.ts` (where the user is in the guide, kept while its tab is not mounted), `data.ts` (delete everything saved), `ChangeMap.tsx`, `ExplainBlock.tsx` (notes in diffs) |
+| `src/pr/*` | Pull Requests tool window, PR Overview tab, PR model (`model.ts`), annotation layer (`annotations.ts`: GitHub threads now, drafts/AI later, rendered as view zones by `DiffViewer` via `DiffRequest.annotations`; `DiffRequest.menu` adds context menu items for the selected lines) |
 | `src/history/*`, `src/compare/*`, `src/dialogs/*`, `src/branches/*` | feature UIs |
 
 ## Conventions

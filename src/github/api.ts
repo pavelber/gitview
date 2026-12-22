@@ -163,7 +163,7 @@ export interface GhReview {
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING";
   body: string;
   body_html?: string;
-  submitted_at: string;
+  submitted_at?: string; // missing while the review is PENDING
   html_url: string;
   commit_id: string;
 }
@@ -225,7 +225,7 @@ export async function searchPulls(r: GhRepo, q: PrQuery): Promise<PrSummary[]> {
     number: i.number,
     title: i.title,
     state: i.pull_request?.merged_at ? "merged" : i.state === "closed" ? "closed" : i.draft ? "draft" : "open",
-    user: i.user,
+    user: i.user ?? GHOST,
     created_at: i.created_at,
     updated_at: i.updated_at,
     comments: i.comments,
@@ -236,12 +236,16 @@ export async function searchPulls(r: GhRepo, q: PrQuery): Promise<PrSummary[]> {
 
 export async function getPull(r: GhRepo, n: number): Promise<PullRequest> {
   const p = await ghGet<any>(r, `/repos/${r.owner}/${r.name}/pulls/${n}`, FULL);
-  return { ...p, state: p.merged_at ? "merged" : p.state === "closed" ? "closed" : p.draft ? "draft" : "open" };
+  return { ...p, user: p.user ?? GHOST, state: p.merged_at ? "merged" : p.state === "closed" ? "closed" : p.draft ? "draft" : "open" };
 }
 
-export const listReviews = (r: GhRepo, n: number) => ghList<GhReview>(r, `/repos/${r.owner}/${r.name}/pulls/${n}/reviews`, FULL);
-export const listReviewComments = (r: GhRepo, n: number) => ghList<GhReviewComment>(r, `/repos/${r.owner}/${r.name}/pulls/${n}/comments`, FULL);
-export const listIssueComments = (r: GhRepo, n: number) => ghList<GhIssueComment>(r, `/repos/${r.owner}/${r.name}/issues/${n}/comments`, FULL);
+/** GitHub sends `user: null` for deleted accounts and shows them as "ghost". */
+const GHOST: GhUser = { login: "ghost", avatar_url: "", html_url: "" };
+const withUser = <T extends { user: GhUser | null }>(list: T[]) => list.map((x) => ({ ...x, user: x.user ?? GHOST }));
+
+export const listReviews = async (r: GhRepo, n: number) => withUser(await ghList<GhReview>(r, `/repos/${r.owner}/${r.name}/pulls/${n}/reviews`, FULL));
+export const listReviewComments = async (r: GhRepo, n: number) => withUser(await ghList<GhReviewComment>(r, `/repos/${r.owner}/${r.name}/pulls/${n}/comments`, FULL));
+export const listIssueComments = async (r: GhRepo, n: number) => withUser(await ghList<GhIssueComment>(r, `/repos/${r.owner}/${r.name}/issues/${n}/comments`, FULL));
 
 export async function getChecks(r: GhRepo, sha: string): Promise<GhCheckSummary> {
   const res = await ghGet<{ check_runs: any[] }>(r, `/repos/${r.owner}/${r.name}/commits/${sha}/check-runs?per_page=100`).catch(() => ({ check_runs: [] }));

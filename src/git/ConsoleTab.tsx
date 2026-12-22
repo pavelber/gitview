@@ -2,11 +2,8 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { gitConsole } from "./exec";
 
-let version = 0;
-gitConsole.subscribe(() => version++);
-
 export function ConsoleTab() {
-  useSyncExternalStore(gitConsole.subscribe, () => version);
+  const entries = useSyncExternalStore(gitConsole.subscribe, gitConsole.entries);
   const ref = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   useEffect(() => {
@@ -28,7 +25,7 @@ export function ConsoleTab() {
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;
         }}
       >
-        {gitConsole.entries.map((e) => (
+        {entries.map((e) => (
           <div key={e.id} style={{ marginBottom: 2 }}>
             <span className="dim">{new Date(e.time).toLocaleTimeString()}: </span>
             <span style={{ color: e.code === 0 ? "var(--text)" : "var(--error)" }}>{e.cmd}</span>

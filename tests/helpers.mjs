@@ -38,6 +38,7 @@ Object.assign(backend, {
   readTextFile: (path) => native.read_text_file({ path }),
   writeTextFile: (path, content) => native.write_text_file({ path, content }),
   removePath: (path) => native.remove_path({ path }),
+  listDir: (path) => native.list_dir({ path }),
   writeTempFile: async (content) => {
     const p = await native.write_temp_file({ content });
     dirs.push(p);

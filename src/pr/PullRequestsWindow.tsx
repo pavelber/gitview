@@ -9,9 +9,11 @@ import { useApp } from "../store";
 import { type GhRepo, type PrQuery, type PrSummary, GhAuthError, detectGithubRepo, parseRepoInput, searchPulls, onAuthChange, authVersion, currentAuth, authKnown, ensureAuth, getCommitFiles } from "../github/api";
 import { logOut, PrIcon, StateBadge, LabelChip, LoginPanel, usePr, reloadPr, tokenDialog, gitLogin } from "./common";
 import { Avatar, relTime } from "./ThreadView";
-import { diffChain, loadViewed, saveViewed, toPrFiles, type PrData, type PrFile } from "./model";
+import { setViewed, useViewed } from "./viewed";
+import { diffChain, toPrFiles, type PrData, type PrFile } from "./model";
 import { getAnnotations } from "./annotations";
-import { openDiff, openCustomTab } from "../workbench";
+import { openDiff, openCustomTab, on } from "../workbench";
+import { openedPr, prKey, repoKey, setPrTab, takePending, usePrTab, type PrTab } from "./nav";
 import { PrOverview } from "./PrOverview";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { buildChangesNodes } from "../ui/ChangesTree";
@@ -19,8 +21,9 @@ import { showMenu, inputDialog } from "../ui/overlays";
 import { Icon } from "../ui/Icon";
 import { backend } from "../backend";
 import { Sparkle } from "./ai/ui";
+import { AskPanel } from "./ai/AskPanel";
 import { ReviewGuide } from "./ai/ReviewGuide";
-import { explain, loadCached, useExplain } from "./ai/store";
+import { explain, useExplain } from "./ai/store";
 
 /** The repository whose PRs are shown: chosen by the user, else the open project's GitHub remote. */
 function useGhRepo(): [GhRepo | null, (r: GhRepo | null) => void] {
@@ -49,12 +52,10 @@ export async function chooseRepo(current: GhRepo | null): Promise<GhRepo | null>
   return v ? parseRepoInput(v) : null;
 }
 
-const openedPr = new Map<string, number>();
-
 export function PullRequestsWindow() {
   const [gh, setGh] = useGhRepo();
   // The open PR survives hiding the tool window (like JetBrains), per repository.
-  const selKey = gh ? `${gh.host}/${gh.owner}/${gh.name}` : "";
+  const selKey = gh ? repoKey(gh) : "";
   const [selected, setSelectedState] = useState<number | null>(() => openedPr.get(selKey) ?? null);
   const setSelected = (n: number | null) => {
     if (n === null) openedPr.delete(selKey);
@@ -63,6 +64,16 @@ export function PullRequestsWindow() {
   };
   useSyncExternalStore(onAuthChange, authVersion);
   useEffect(() => setSelectedState(openedPr.get(selKey) ?? null), [selKey]);
+  useEffect(() => {
+    const show = () => {
+      const p = takePending();
+      if (!p) return;
+      if (repoKey(p.gh) === selKey) setSelectedState(p.n);
+      else setGh(p.gh); // the effect above then opens the pull request
+    };
+    show();
+    return on("pr:show", show);
+  }, [selKey]);
   useEffect(() => {
     if (gh) ensureAuth(gh.host);
   }, [gh?.host]);
@@ -115,7 +126,7 @@ export function PullRequestsWindow() {
       ) : selected === null ? (
         <PrList gh={gh} onOpen={(n) => openPr(gh, n, setSelected)} />
       ) : (
-        <PrDetails gh={gh} n={selected} onBack={() => setSelected(null)} />
+        <PrDetails key={prKey(gh, selected)} gh={gh} n={selected} onBack={() => setSelected(null)} />
       )}
     </div>
   );
@@ -126,7 +137,7 @@ export function openPr(gh: GhRepo, n: number, select: (n: number) => void) {
   openOverview(gh, n);
 }
 export function openOverview(gh: GhRepo, n: number) {
-  openCustomTab(`pr:${gh.host}/${gh.owner}/${gh.name}#${n}`, `#${n}`, () => <PrOverview gh={gh} n={n} />, "vcs");
+  openCustomTab(`pr:${prKey(gh, n)}`, `#${n}`, () => <PrOverview gh={gh} n={n} />, "vcs");
 }
 
 // ------------------------------------------------------------------ list
@@ -243,7 +254,8 @@ function PrList({ gh, onOpen }: { gh: GhRepo; onOpen: (n: number) => void }) {
 function PrDetails({ gh, n, onBack }: { gh: GhRepo; n: number; onBack: () => void }) {
   const e = usePr(gh, n);
   const d = e.data;
-  const [tab, setTab] = useState<"files" | "commits">("files");
+  const tab = usePrTab(prKey(gh, n));
+  const setTab = (t: PrTab) => setPrTab(prKey(gh, n), t);
   const [commit, setCommit] = useState<string | null>(null);
 
   return (
@@ -266,27 +278,29 @@ function PrDetails({ gh, n, onBack }: { gh: GhRepo; n: number; onBack: () => voi
       ) : (
         <>
           <div className="pr-details-meta">
-            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <div className="row pr-details-line">
               <StateBadge state={d.pr.state} />
               <span className="dim">#{d.pr.number}</span>
               <Avatar url={d.pr.user.avatar_url} login={d.pr.user.login} size={16} />
-              <span>{d.pr.user.login}</span>
+              <span className="ellipsis">{d.pr.user.login}</span>
+              <span className="grow" />
+              <Checks d={d} />
             </div>
-            <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
-              <span className="pr-branch">{d.pr.base.ref}</span>
+            <div className="row pr-details-line" title={`${d.pr.base.ref} ← ${d.pr.head.label}`}>
+              <span className="pr-branch pr-base">{d.pr.base.ref}</span>
               <span className="dim">←</span>
-              <span className="pr-branch">{d.pr.head.label.includes(":") && d.pr.head.repo?.full_name !== `${gh.owner}/${gh.name}` ? d.pr.head.label : d.pr.head.ref}</span>
+              <span className="pr-branch ellipsis">{d.pr.head.label.includes(":") && d.pr.head.repo?.full_name !== `${gh.owner}/${gh.name}` ? d.pr.head.label : d.pr.head.ref}</span>
             </div>
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row pr-details-line">
+              <ExplainMenu d={d} />
+              <span className="grow" />
               <button className="link" onClick={() => openOverview(gh, n)}>
                 Overview
               </button>
-              <button className="link" onClick={() => backend.openUrl(d.pr.html_url)}>
-                Open on GitHub ↗
+              <button className="link" title="Open on GitHub" onClick={() => backend.openUrl(d.pr.html_url)}>
+                GitHub ↗
               </button>
-              <Checks d={d} />
             </div>
-            <ExplainMenu d={d} />
           </div>
           <div className="tw-header" role="tablist" aria-label="Pull request" style={{ height: 30 }}>
             <div className={"tw-tab" + (tab === "files" ? " active" : "")} {...tabProps(tab === "files", () => setTab("files"))} onMouseDown={() => setTab("files")}>
@@ -295,8 +309,13 @@ function PrDetails({ gh, n, onBack }: { gh: GhRepo; n: number; onBack: () => voi
             <div className={"tw-tab" + (tab === "commits" ? " active" : "")} {...tabProps(tab === "commits", () => setTab("commits"))} onMouseDown={() => setTab("commits")}>
               Commits {d.commits.length}
             </div>
+            <div className={"tw-tab" + (tab === "ask" ? " active" : "")} title="Ask the coding agent on this computer about this pull request" {...tabProps(tab === "ask", () => setTab("ask"))} onMouseDown={() => setTab("ask")}>
+              Ask
+            </div>
           </div>
-          {tab === "files" ? (
+          {tab === "ask" ? (
+            <AskPanel d={d} />
+          ) : tab === "files" ? (
             <PrFiles d={d} commit={commit} clearCommit={() => setCommit(null)} />
           ) : (
             <PrCommits
@@ -318,9 +337,9 @@ function Checks({ d }: { d: PrData }) {
   const c = d.checks;
   if (!c.total) return null;
   const color = c.failure ? "var(--error)" : c.pending ? "var(--warning)" : "var(--success)";
-  const text = c.failure ? `${c.failure} failing` : c.pending ? `${c.pending} pending` : "Checks passed";
+  const text = c.failure ? `${c.failure} failing` : c.pending ? `${c.pending} pending` : "Passed";
   return (
-    <span style={{ color }} title={c.runs.map((r) => `${r.name}: ${r.conclusion ?? r.status}`).join("\n")}>
+    <span style={{ color, flex: "none" }} title={"Checks\n" + c.runs.map((r) => `${r.name}: ${r.conclusion ?? r.status}`).join("\n")}>
       ● {text}
     </span>
   );
@@ -329,12 +348,15 @@ function Checks({ d }: { d: PrData }) {
 type FileItem = PrFile & { orig: string | null };
 
 function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null; clearCommit: () => void }) {
-  const [viewed, setViewed] = useState(() => loadViewed(d));
-  const [commitFiles, setCommitFiles] = useState<{ sha: string; files: PrFile[] } | null>(null);
+  const viewed = useViewed(d);
+  const [commitFiles, setCommitFiles] = useState<{ sha: string; files: PrFile[]; error?: string } | null>(null);
   useEffect(() => {
     if (!commit) return setCommitFiles(null);
     let cancelled = false;
-    getCommitFiles(d.gh, commit).then((f) => !cancelled && setCommitFiles({ sha: commit, files: toPrFiles(f) }));
+    getCommitFiles(d.gh, commit).then(
+      (f) => !cancelled && setCommitFiles({ sha: commit, files: toPrFiles(f) }),
+      (e) => !cancelled && setCommitFiles({ sha: commit, files: [], error: String(e?.message || e) }),
+    );
     return () => {
       cancelled = true;
     };
@@ -344,7 +366,7 @@ function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null;
   const files = commit ? (commitFiles?.sha === commit ? commitFiles.files : []) : d.files;
   const threads = useMemo(() => {
     const m = new Map<string, number>();
-    for (const a of getAnnotations(d.key)) if (!a.outdated) m.set(a.path, (m.get(a.path) ?? 0) + 1);
+    for (const a of getAnnotations(d.key)) if (a.source === "github" && !a.outdated) m.set(a.path, (m.get(a.path) ?? 0) + 1);
     return m;
   }, [d]);
 
@@ -370,9 +392,7 @@ function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null;
     return ns;
   }, [files, threads, commit]);
 
-  const isViewed = (f: PrFile) => !!f.blob && viewed[f.path] === f.blob;
-  const checked = new Set(d.files.filter(isViewed).map((f) => "f:" + f.path));
-  const viewedCount = d.files.filter(isViewed).length;
+  const checked = new Set([...viewed].map((path) => "f:" + path));
 
   const open = (f: PrFile) => {
     const chain = commit && c ? diffChain(d, files, c.parents[0]?.sha ?? d.base, commit) : diffChain(d, files);
@@ -393,10 +413,10 @@ function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null;
       ) : (
         <div className="pr-viewed-bar">
           <div className="pr-progress">
-            <div style={{ width: `${d.files.length ? (viewedCount * 100) / d.files.length : 0}%` }} />
+            <div style={{ width: `${d.files.length ? (viewed.size * 100) / d.files.length : 0}%` }} />
           </div>
           <span className="dim">
-            {viewedCount} / {d.files.length} viewed
+            {viewed.size} / {d.files.length} viewed
           </span>
         </div>
       )}
@@ -405,16 +425,12 @@ function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null;
         stateKey={"prfiles:" + d.key}
         checked={commit ? undefined : checked}
         onCheckedChange={(next) => {
-          const v = { ...viewed };
-          for (const f of d.files) {
-            if (next.has("f:" + f.path)) v[f.path] = f.blob;
-            else delete v[f.path];
-          }
-          setViewed(v);
-          saveViewed(d, v);
+          const [on, off] = [d.files.filter((f) => next.has("f:" + f.path)), d.files.filter((f) => !next.has("f:" + f.path))];
+          setViewed(d, on, true);
+          setViewed(d, off, false);
         }}
         onOpen={(node) => node.data && open(node.data)}
-        emptyText={commit && !commitFiles ? "Loading…" : "No changes"}
+        emptyText={commit && commitFiles?.sha !== commit ? "Loading…" : commitFiles?.error ? `Cannot load the files: ${commitFiles.error}` : "No changes"}
       />
     </div>
   );
@@ -439,14 +455,11 @@ function PrCommits({ d, commit, onPick }: { d: PrData; commit: string | null; on
 
 /** Opens the review guide tab of the PR (where the explanation is generated and shown). */
 export function openGuide(d: PrData) {
-  openCustomTab(`ai-guide:${d.key}`, `Explain #${d.pr.number}`, () => <ReviewGuide d={d} />, "vcs");
+  openCustomTab(`ai-guide:${d.key}`, `Explain #${d.pr.number}`, () => <ReviewGuide gh={d.gh} n={d.pr.number} />, "vcs");
 }
 
 function ExplainMenu({ d }: { d: PrData }) {
-  const st = useExplain(d.key);
-  useEffect(() => {
-    loadCached(d);
-  }, [d.key, d.head]);
+  const st = useExplain(d);
   return (
     <div className="ai-entry">
       <Sparkle />
@@ -461,7 +474,7 @@ function ExplainMenu({ d }: { d: PrData }) {
       >
         Explain
       </button>
-      <span className="dim" style={{ fontSize: "var(--fs-md)" }}>
+      <span className="dim ellipsis" style={{ fontSize: "var(--fs-md)" }} title={st.status === "error" ? st.title : undefined}>
         {st.status === "running" && (
           <>
             <span className="ai-spinner" style={{ width: 9, height: 9, verticalAlign: -1 }} /> {st.agent}…

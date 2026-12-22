@@ -6,6 +6,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { PrState, GhRepo } from "../github/api";
 import { loginWithToken, loginWithGit } from "../github/api";
 import { loadPr, type PrData } from "./model";
+import { prKey } from "./nav";
+import { observable } from "../util/observable";
 import { showDialog, notify } from "../ui/overlays";
 import { backend } from "../backend";
 
@@ -50,47 +52,28 @@ interface Entry {
   error?: unknown;
   loading: boolean;
 }
-const cache = new Map<string, Entry>();
-const subs = new Set<() => void>();
-let ver = 0;
-const bump = () => {
-  ver++;
-  subs.forEach((f) => f());
-};
+const LOADING: Entry = { loading: true };
+const cache = observable<Record<string, Entry>>({});
+const put = (k: string, e: Entry) => cache.set({ ...cache.get(), [k]: e });
 
 export function reloadPr(gh: GhRepo, n: number) {
-  const k = `${gh.host}/${gh.owner}/${gh.name}#${n}`;
-  const prev = cache.get(k);
-  cache.set(k, { data: prev?.data, loading: true });
-  bump();
+  const k = prKey(gh, n);
+  const data = cache.get()[k]?.data;
+  put(k, { data, loading: true });
   loadPr(gh, n).then(
-    (data) => {
-      cache.set(k, { data, loading: false });
-      bump();
-    },
-    (error) => {
-      cache.set(k, { data: prev?.data, error, loading: false });
-      bump();
-    },
+    (data) => put(k, { data, loading: false }),
+    (error) => put(k, { data, error, loading: false }),
   );
 }
 
 /** PR data, loaded once and shared by the tool window and the overview tab. */
 export function usePr(gh: GhRepo, n: number): Entry {
-  useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => {
-        subs.delete(f);
-      };
-    },
-    () => ver,
-  );
-  const k = `${gh.host}/${gh.owner}/${gh.name}#${n}`;
+  const k = prKey(gh, n);
+  const entry = useSyncExternalStore(cache.subscribe, () => cache.get()[k]);
   useEffect(() => {
-    if (!cache.has(k)) reloadPr(gh, n);
+    if (!cache.get()[k]) reloadPr(gh, n);
   }, [k]);
-  return cache.get(k) ?? { loading: true };
+  return entry ?? LOADING;
 }
 
 // ------------------------------------------------------------------ login

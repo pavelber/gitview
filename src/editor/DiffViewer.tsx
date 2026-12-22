@@ -1,14 +1,15 @@
 // JetBrains-style diff viewer tab (Monaco diff editor).
 // Toolbar: prev/next difference (Shift+F7/F7), prev/next file (Alt+Shift+Left/Right), viewer mode,
 // whitespace mode, collapse unchanged, jump to source (F4).
+import { stored } from "../util/stored";
 import { isKey, withKeys } from "../system/keys";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { monaco, languageFor, EDITOR_OPTIONS } from "./monaco";
 import { repo } from "../store";
-import { WORKING } from "../git/repo";
-import { openFile, updateDiffIndex, type DiffRequest } from "../workbench";
-import { notify, showMenu } from "../ui/overlays";
+import { EMPTY, WORKING } from "../git/repo";
+import { openFile, type DiffFocus, type DiffRequest } from "../workbench";
+import { notify, showContextMenu, showMenu } from "../ui/overlays";
 import { onFlush, saveText, splitBom } from "./saving";
 import { Icon } from "../ui/Icon";
 import { getAnnotations, subscribeAnnotations, annotationsVersion } from "../pr/annotations";
@@ -20,22 +21,18 @@ interface Prefs {
   ws: Ws;
   collapse: boolean;
 }
-const loadPrefs = (): Prefs => ({ sideBySide: true, ws: "none", collapse: false, ...JSON.parse(localStorage.getItem("diff.prefs") || "{}") });
+const loadPrefs = (): Prefs => stored<Prefs>("diff.prefs", { sideBySide: true, ws: "none", collapse: false });
 
 let modelSeq = 0;
 
-export interface DiffFocus {
-  side: "left" | "right";
-  start: number;
-  end: number;
-}
-
-export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId: string; chain: DiffRequest[]; index: number; focus?: DiffFocus | null; hideToolbar?: boolean }) {
+export function DiffViewer({ onIndex, chain, index, focus, hideToolbar }: { onIndex: (index: number) => void; chain: DiffRequest[]; index: number; focus?: DiffFocus | null; hideToolbar?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const edRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [info, setInfo] = useState<{ binary?: boolean; identical?: boolean; changes: number; error?: string }>({ changes: 0 });
   const req = chain[index];
+  const reqRef = useRef(req);
+  reqRef.current = req;
   const [modelSeqState, setModelSeqState] = useState(0);
   const focusRef = useRef(focus);
   focusRef.current = focus;
@@ -67,8 +64,31 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
     });
     edRef.current = ed;
     const sub = ed.onDidUpdateDiff(() => setInfo((i) => ({ ...i, changes: ed.getLineChanges()?.length ?? 0, identical: (ed.getLineChanges()?.length ?? 0) === 0 })));
+    const menus = (["left", "right"] as const).map((side) => {
+      const e = side === "left" ? ed.getOriginalEditor() : ed.getModifiedEditor();
+      return e.onContextMenu((ev) => {
+        const r = reqRef.current;
+        const model = e.getModel();
+        const line = ev.target.position?.lineNumber;
+        if (!r.menu || !model || !line || r[side].rev === EMPTY) return;
+        const s = e.getSelection();
+        let [start, end] = [line, line];
+        if (s && !s.isEmpty() && s.startLineNumber <= line && line <= s.endLineNumber) {
+          start = s.startLineNumber;
+          end = s.endColumn === 1 && s.endLineNumber > start ? s.endLineNumber - 1 : s.endLineNumber;
+        }
+        const text = model.getValueInRange(new monaco.Range(start, 1, end, model.getLineMaxColumn(end)));
+        const selected = s && !s.isEmpty() ? model.getValueInRange(s) : "";
+        showContextMenu(ev.event.browserEvent, [
+          ...r.menu({ path: r[side].path, rev: r[side].rev, side, start, end, text }),
+          "-",
+          { text: "Copy", shortcut: "Ctrl+C", icon: "copy", disabled: !selected, action: () => navigator.clipboard.writeText(selected) },
+        ]);
+      });
+    });
     return () => {
       sub.dispose();
+      menus.forEach((x) => x.dispose());
       const m = ed.getModel();
       ed.dispose();
       m?.original.dispose();
@@ -242,7 +262,7 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
       sub.dispose();
       coll.clear();
     };
-  }, [modelSeqState, focus?.side, focus?.start, focus?.end]);
+  }, [modelSeqState, focus?.side, focus?.start, focus?.end, focus?.seq]);
 
   const goDiff = (dir: 1 | -1) => {
     const ed = edRef.current;
@@ -267,7 +287,7 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
   };
   const goFile = (dir: 1 | -1) => {
     const ni = index + dir;
-    if (ni >= 0 && ni < chain.length) updateDiffIndex(tabId, ni);
+    if (ni >= 0 && ni < chain.length) onIndex(ni);
   };
   const jumpToSource = () => {
     const line = edRef.current?.getModifiedEditor().getPosition()?.lineNumber;

@@ -2,6 +2,7 @@
 import { isKey, withKeys } from "../system/keys";
 import React, { useEffect, useMemo, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
+import { ExpandButtons } from "../ui/ExpandButtons";
 import { Icon } from "../ui/Icon";
 import { confirmDialog, inputDialog, showContextMenu, showMenu, type MenuItem } from "../ui/overlays";
 import { actions } from "../actions/gitActions";
@@ -292,12 +293,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
         <button className="tbtn" title="Branches Pane Settings" onClick={gear}>
           <Icon name="settings" />
         </button>
-        <button className="tbtn" title="Expand All" onClick={() => setMode((m) => ({ n: m.n + 1, collapse: false }))}>
-          <Icon name="expandAll" />
-        </button>
-        <button className="tbtn" title="Collapse All" onClick={() => setMode((m) => ({ n: m.n + 1, collapse: true }))}>
-          <Icon name="collapseAll" />
-        </button>
+        <ExpandButtons setMode={setMode} />
       </div>
       <div className="log-branches-main">
         <div className="log-branches-search">

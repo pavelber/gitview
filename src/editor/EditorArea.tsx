@@ -1,11 +1,12 @@
 // Editor tabs area (center of the window).
 import { keyLabel } from "../system/keys";
 import { tab as tabProps } from "../ui/a11y";
-import { useWb, activateTab, requestCloseTab, closeOtherTabs, closeAllTabs, type EditorTab } from "../workbench";
+import { useWb, activateTab, requestCloseTab, closeOtherTabs, closeAllTabs, updateDiffIndex, type EditorTab } from "../workbench";
 import { FileEditor } from "./FileEditor";
 import { DiffViewer } from "./DiffViewer";
 import { MergeTool } from "./MergeTool";
 import { showContextMenu } from "../ui/overlays";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Icon } from "../ui/Icon";
 import { fileIcon } from "../ui/fileIcons";
 
@@ -64,11 +65,17 @@ export function EditorArea() {
         {tabs.map((t) =>
           t.kind === "merge" ? (
             <div key={t.id} style={{ display: t.id === active ? "contents" : "none" }}>
-              <MergeTool path={t.path} />
+              <ErrorBoundary>
+                <MergeTool path={t.path} />
+              </ErrorBoundary>
             </div>
           ) : null,
         )}
-        {!tab ? <Welcome /> : tab.kind === "merge" ? null : <TabContent key={tab.id} tab={tab} />}
+        {!tab ? <Welcome /> : tab.kind === "merge" ? null : (
+          <ErrorBoundary key={tab.id}>
+            <TabContent tab={tab} />
+          </ErrorBoundary>
+        )}
       </div>
     </div>
   );
@@ -79,7 +86,7 @@ function TabContent({ tab }: { tab: Exclude<EditorTab, { kind: "merge" }> }) {
     case "file":
       return <FileEditor path={tab.path} line={tab.line} readOnlyRev={tab.readOnlyRev} />;
     case "diff":
-      return <DiffViewer tabId={tab.id} chain={tab.chain} index={tab.index} />;
+      return <DiffViewer onIndex={(i) => updateDiffIndex(tab.id, i)} chain={tab.chain} index={tab.index} focus={tab.focus} />;
     case "custom":
       return <>{tab.render()}</>;
   }

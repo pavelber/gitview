@@ -3,6 +3,7 @@ import { isKey } from "../system/keys";
 import React, { useEffect, useMemo, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
+import { ExpandButtons } from "../ui/ExpandButtons";
 import { Icon } from "../ui/Icon";
 import { showContextMenu, showMenu, notify, type MenuItem } from "../ui/overlays";
 import { repo } from "../store";
@@ -163,12 +164,7 @@ export function ChangedFiles({ commits, settings, update, paths }: Props) {
         <button className="tbtn" title="View Options" onClick={viewOptions}>
           <Icon name="show" />
         </button>
-        <button className="tbtn" title="Expand All" onClick={() => setMode((m) => ({ n: m.n + 1, collapse: false }))}>
-          <Icon name="expandAll" />
-        </button>
-        <button className="tbtn" title="Collapse All" onClick={() => setMode((m) => ({ n: m.n + 1, collapse: true }))}>
-          <Icon name="collapseAll" />
-        </button>
+        <ExpandButtons setMode={setMode} />
       </div>
       <Tree<FileChange>
         key={mode.n}

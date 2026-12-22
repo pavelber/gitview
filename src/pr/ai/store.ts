@@ -1,40 +1,40 @@
 // Explanation jobs, one per pull request: run the agent, keep progress and problems, cache the
 // result on disk per (PR, head commit, language). Views subscribe with useExplain().
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { backend } from "../../backend";
-import { sysEnv, dataDir, join } from "../../system/programs";
 import { setAnnotations, type Annotation } from "../annotations";
 import type { PrData } from "../model";
-import { AGENTS, AgentError, extractJson, pickAgent, type AgentStatus, type Step } from "./agents";
+import { AgentError, extractJson } from "./agents";
 import { normalize } from "./normalize";
 import { buildPrompt } from "./prompt";
-import { aiSettings } from "./settings";
-import { SCHEMA_VERSION, type Explanation } from "./types";
+import { dropOldVersions, newJobId, prFile, runAgent, toProblem, type Problem } from "./run";
+import { observable } from "../../util/observable";
+import { aiSettings, subscribeAiSettings } from "./settings";
+import { RAW_SCHEMA, SCHEMA_VERSION, type Explanation } from "./types";
 
 export type ExplainState =
   | { status: "idle" }
   | { status: "running"; agent: string; startedAt: number; jobId: string }
   | { status: "done"; x: Explanation; cached: boolean }
-  | { status: "error"; title: string; message: string; output?: string; fix: Step[]; agents?: AgentStatus[] };
+  | ({ status: "error" } & Problem);
 
-const states = new Map<string, ExplainState>();
-const subs = new Set<() => void>();
+const states = observable<Record<string, ExplainState>>({});
 const IDLE: ExplainState = { status: "idle" };
 
-export const explainState = (key: string) => states.get(key) ?? IDLE;
-function set(d: PrData, s: ExplainState) {
-  states.set(d.key, s);
-  applyInline(d.key, s.status === "done" ? s.x : null);
-  subs.forEach((f) => f());
+export const explainState = (key: string) => states.get()[key] ?? IDLE;
+function setState(key: string, s: ExplainState) {
+  applyInline(key, s.status === "done" ? s.x : null);
+  states.set({ ...states.get(), [key]: s });
 }
-const subscribe = (f: () => void) => {
-  subs.add(f);
-  return () => {
-    subs.delete(f);
-  };
-};
-export function useExplain(key: string): ExplainState {
-  return useSyncExternalStore(subscribe, () => explainState(key));
+const set = (d: PrData, s: ExplainState) => setState(d.key, s);
+
+/** The explanation of this version in the language of the settings; loads it if it was written before. */
+export function useExplain(d: PrData): ExplainState {
+  const st = useSyncExternalStore(states.subscribe, () => explainState(d.key));
+  const language = useSyncExternalStore(subscribeAiSettings, () => aiSettings().language);
+  // Also when a run ends: the pull request or the language may have changed meanwhile.
+  useEffect(() => void loadCached(d), [d.key, d.head, language, st.status]);
+  return st;
 }
 
 // ------------------------------------------------------------------ annotations in diffs
@@ -57,7 +57,7 @@ function applyInline(key: string, x: Explanation | null) {
 }
 /** Re-apply after the "show in diff" setting changed. */
 export function refreshInline() {
-  for (const [key, s] of states) applyInline(key, s.status === "done" ? s.x : null);
+  for (const [key, s] of Object.entries(states.get())) applyInline(key, s.status === "done" ? s.x : null);
 }
 
 // ------------------------------------------------------------------ cache
@@ -67,13 +67,7 @@ const hash = (s: string) => {
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
   return h.toString(36);
 };
-async function appDir() {
-  return dataDir(await sysEnv());
-}
-async function cachePath(d: PrData, language: string) {
-  const name = `${d.gh.host}_${d.gh.owner}_${d.gh.name}_${d.pr.number}`.replace(/[^\w.-]/g, "_");
-  return join(await appDir(), "ai-cache", `${name}_${d.head.slice(0, 12)}_${hash(language)}_v${SCHEMA_VERSION}.json`);
-}
+const cachePath = (d: PrData, language: string) => prFile(d, `${d.head.slice(0, 12)}_${hash(language)}_v${SCHEMA_VERSION}`);
 
 /** Load a cached explanation for the current head + language (no agent run). */
 export async function loadCached(d: PrData) {
@@ -95,66 +89,38 @@ export async function loadCached(d: PrData) {
 
 // ------------------------------------------------------------------ run
 
-let seq = 0;
 export async function explain(d: PrData) {
   if (explainState(d.key).status === "running") return;
-  const s = aiSettings();
-  const jobId = `ai-${Date.now()}-${++seq}`;
+  const { language } = aiSettings();
+  const jobId = newJobId();
   /** false once this run was cancelled or replaced: it must not touch the state any more */
-  const current = () => {
+  const active = () => {
     const st = explainState(d.key);
     return st.status === "running" && st.jobId === jobId;
   };
-  set(d, { status: "running", agent: "Looking for an agent…", startedAt: Date.now(), jobId });
-  let dir = "";
+  const running = (agent: string) => set(d, { status: "running", agent, startedAt: Date.now(), jobId });
+  running("Looking for an agent…");
   try {
-    dir = join(await appDir(), "ai-runs", jobId);
-    const { ready, all } = await pickAgent(s);
-    if (!current()) return;
-    if (!ready) {
-      const one = all.length === 1 ? all[0] : null;
-      set(d, {
-        status: "error",
-        title: one ? one.problem ?? `${one.name} is not ready` : "No coding agent is ready",
-        message: one
-          ? `GitViewer writes explanations with ${one.name}${one.found ? ` (${one.found.path})` : ""}.`
-          : "GitViewer writes explanations with a coding agent installed on this computer: Claude Code, Codex CLI or Grok Build (formerly Cursor Agent). It does not call AI services itself. None of them is ready:",
-        output: one?.output,
-        fix: one ? one.fix : [],
-        agents: one ? undefined : all,
-      });
-      return;
-    }
-    set(d, { status: "running", agent: ready.name, startedAt: Date.now(), jobId });
-    const def = AGENTS[ready.agent];
-    const prompt = buildPrompt(d, s.language, !def.nativeSchema);
-    await backend.writeTextFile(join(dir, "prompt.txt"), prompt); // creates the working folder
-    if (!current()) return;
-    const text = await def.run({ path: ready.found!.path, prompt, dir, s, jobId, timeoutMs: s.timeoutMin * 60000 });
-    if (!current()) return;
+    const r = await runAgent({ jobId, schema: RAW_SCHEMA, prompt: (withSchema) => buildPrompt(d, language, withSchema), active, onAgent: running });
+    if (!r) return;
     let raw: unknown;
     try {
-      raw = extractJson(text);
+      raw = extractJson(r.text);
     } catch {
-      throw new AgentError(`${ready.name} answered, but not with JSON.`, text.slice(0, 4000));
+      throw new AgentError(`${r.agent} answered, but not with JSON.`, r.text.slice(0, 4000));
     }
-    const x = normalize(raw, d, { agent: ready.name, language: s.language, head: d.head, generatedAt: new Date().toISOString() });
+    const x = normalize(raw, d, { agent: r.agent, language, head: d.head, generatedAt: new Date().toISOString() });
     // The cache is a convenience: failing to write it must not throw away a finished run.
-    await backend.writeTextFile(await cachePath(d, s.language), JSON.stringify(x)).catch(() => {});
+    await backend.writeTextFile(await cachePath(d, language), JSON.stringify(x)).then(() => dropOldVersions(d)).catch(() => {});
     set(d, { status: "done", x, cached: false });
-  } catch (e: any) {
-    if (!current()) return;
-    set(d, {
-      status: "error",
-      title: "Could not write the explanation",
-      message: String(e?.message || e),
-      output: e instanceof AgentError ? e.output : undefined,
-      fix: e instanceof AgentError ? e.fix : [],
-    });
-  } finally {
-    // The folder holds the full diff (possibly of a private repository): never leave it behind.
-    if (dir) backend.removePath(dir).catch(() => {});
+  } catch (e) {
+    if (active()) set(d, { status: "error", ...toProblem(e, "Could not write the explanation") });
   }
+}
+
+/** Forget every finished explanation (their files are deleted by deleteAiData). */
+export function forgetExplanations() {
+  for (const [key, s] of Object.entries(states.get())) if (s.status === "done") setState(key, IDLE);
 }
 
 export async function cancelExplain(d: PrData) {

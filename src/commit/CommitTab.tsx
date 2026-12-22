@@ -1,4 +1,5 @@
 // Commit tab of the Commit tool window: changes tree with checkboxes + commit message panel (non-modal commit).
+import { stored } from "../util/stored";
 import { isKey, isMod, withKeys } from "../system/keys";
 import { showPatchDialog } from "../dialogs/SimpleDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -24,13 +25,7 @@ registerShortcut("Ctrl+Alt+K", () => {
 });
 
 const HISTORY_KEY = "commit.messageHistory";
-const loadHistory = (): string[] => {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-  } catch {
-    return [];
-  }
-};
+const loadHistory = () => stored<string[]>(HISTORY_KEY, []);
 const pushHistory = (msg: string) => {
   const h = [msg, ...loadHistory().filter((m) => m !== msg)].slice(0, 20);
   localStorage.setItem(HISTORY_KEY, JSON.stringify(h));

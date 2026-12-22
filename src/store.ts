@@ -1,4 +1,6 @@
 // Global application state: the open repository and its cached Git state.
+import { observable } from "./util/observable";
+import { stored } from "./util/stored";
 import { useSyncExternalStore } from "react";
 import { Repo } from "./git/repo";
 import { CancelledError } from "./git/exec";
@@ -31,21 +33,18 @@ let state: AppState = {
   refsVersion: 0,
   statusVersion: 0,
   tasks: [],
-  recent: JSON.parse(localStorage.getItem("recentRepos") || "[]"),
+  recent: stored<string[]>("recentRepos", []),
 };
-const listeners = new Set<() => void>();
+const changes = observable(state);
 
 export function getState() {
   return state;
 }
 export function setState(patch: Partial<AppState>) {
   state = { ...state, ...patch };
-  listeners.forEach((l) => l());
+  changes.set(state);
 }
-export function subscribe(fn: () => void) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
+export const subscribe = changes.subscribe;
 export function useApp<T>(sel: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
 }
@@ -59,8 +58,8 @@ export const repo = () => {
 export async function openRepository(path: string) {
   const r = await Repo.open(path);
   // localStorage is shared by all project windows: re-read so other windows' opens are kept.
-  const stored: string[] = JSON.parse(localStorage.getItem("recentRepos") || "[]");
-  const recent = [r.root, ...stored.filter((p) => p !== r.root)].slice(0, 15);
+  const known = stored<string[]>("recentRepos", []);
+  const recent = [r.root, ...known.filter((p) => p !== r.root)].slice(0, 15);
   localStorage.setItem("recentRepos", JSON.stringify(recent));
   localStorage.setItem("lastRepo", r.root);
   setState({ repo: r, recent, status: null, branches: [], stashes: [] });

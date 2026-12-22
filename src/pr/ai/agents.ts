@@ -3,7 +3,6 @@
 // the user already has (and is signed in to), without tools / read-only, in an empty folder.
 import { backend } from "../../backend";
 import { findProgram, sysEnv, clearProgramCache, homeDir, tempDir, join, IS_WIN, type Env, type ExtraDir, type Found } from "../../system/programs";
-import { RAW_SCHEMA } from "./types";
 import { aiSettings, type AgentId, type AiSettings } from "./settings";
 
 export type ConcreteAgent = Exclude<AgentId, "auto">;
@@ -31,6 +30,8 @@ export interface RunCtx {
   prompt: string;
   dir: string; // empty working folder for this run
   s: AiSettings;
+  /** JSON Schema of the answer; null = plain text */
+  schema: object | null;
   jobId: string;
   timeoutMs: number;
 }
@@ -122,7 +123,7 @@ const CLAUDE: AgentDef = {
   },
   nativeSchema: true,
   async run(c) {
-    const args = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(RAW_SCHEMA), "--tools", "", "--no-session-persistence", "--strict-mcp-config"];
+    const args = ["-p", "--output-format", "json", ...(c.schema ? ["--json-schema", JSON.stringify(c.schema)] : []), "--tools", "", "--no-session-persistence", "--strict-mcp-config"];
     if (c.s.model) args.push("--model", c.s.model);
     const r = await exec(c, args, c.prompt);
     let j: any;
@@ -157,9 +158,9 @@ const CODEX: AgentDef = {
   },
   nativeSchema: true,
   async run(c) {
-    const schema = join(c.dir, "schema.json"), out = join(c.dir, "answer.json");
-    await backend.writeTextFile(schema, JSON.stringify(RAW_SCHEMA));
-    const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--output-schema", schema, "--output-last-message", out];
+    const schema = join(c.dir, "schema.json"), out = join(c.dir, "answer.txt");
+    if (c.schema) await backend.writeTextFile(schema, JSON.stringify(c.schema));
+    const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", ...(c.schema ? ["--output-schema", schema] : []), "--output-last-message", out];
     if (c.s.model) args.push("-m", c.s.model);
     args.push("-");
     const r = await exec(c, args, c.prompt);
@@ -231,6 +232,15 @@ const GROK: AgentDef = {
   },
 };
 
+/** A text answer; a Claude-style envelope is accepted too. */
+export function plainText(out: string): string {
+  try {
+    const j = JSON.parse(out);
+    if (typeof j?.result === "string") return j.result;
+  } catch {}
+  return out;
+}
+
 /** Split a command line into arguments ("quoted parts" keep their spaces). */
 export const splitArgs = (s: string) => [...s.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
 
@@ -239,13 +249,14 @@ const CUSTOM: AgentDef = {
   name: "Custom command",
   exe: [],
   dirs: () => [],
-  install: [{ text: "Set the program and its arguments in Settings › Tools › AI Explanations. The prompt is sent to its standard input; it must print the JSON answer." }],
+  install: [{ text: "Set the program and its arguments in Settings › Tools › AI Explanations. The prompt is sent to its standard input; it must print the answer: JSON for explanations, text for questions." }],
   login: () => [],
   check: async () => null,
   nativeSchema: false,
   async run(c) {
     const r = await exec({ ...c, path: c.s.customProgram }, splitArgs(c.s.customArgs), c.prompt);
     if (r.code !== 0) throw new AgentError(`The custom command failed (exit code ${r.code}).`, tail(r.stderr + "\n" + r.stdout));
+    if (!c.schema) return plainText(r.stdout);
     const j: any = extractJson(r.stdout);
     // Accept a Claude-style envelope too.
     if (j && typeof j === "object" && "structured_output" in j) return JSON.stringify(j.structured_output);
@@ -254,6 +265,8 @@ const CUSTOM: AgentDef = {
 };
 
 export const AGENTS: Record<ConcreteAgent, AgentDef> = { claude: CLAUDE, codex: CODEX, grok: GROK, custom: CUSTOM };
+/** Name for the UI, e.g. in the list of the settings. */
+export const agentTitle = (id: AgentId) => (id === "auto" ? "Detect automatically" : id === "grok" ? `${GROK.name} (formerly Cursor Agent)` : AGENTS[id].name);
 export const AUTO_ORDER: ConcreteAgent[] = ["claude", "codex", "grok"];
 
 /** Every installation of `id` (explicit path from Settings first). */

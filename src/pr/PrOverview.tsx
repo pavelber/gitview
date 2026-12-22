@@ -16,7 +16,10 @@ type Item =
   | { t: "commits"; at: string; id: string; list: PrData["commits"] }
   | { t: "event"; at: string; id: string; text: React.ReactNode; color: string };
 
-function timeline(d: PrData): Item[] {
+/** Your own review that is not submitted yet has no date: it goes to the end. */
+const LAST = "9999";
+
+export function timeline(d: PrData): Item[] {
   const threads = getAnnotations(d.key).filter((a) => a.source === "github");
   const byReview = new Map<number, Annotation[]>();
   for (const c of d.reviewComments) {
@@ -30,7 +33,7 @@ function timeline(d: PrData): Item[] {
     const th = byReview.get(r.id) ?? [];
     // replies-only reviews (empty body, no new threads) are folded into their threads
     if (r.state === "COMMENTED" && !r.body && !th.length) continue;
-    items.push({ t: "review", at: r.submitted_at, id: r.id, d: r, threads: th });
+    items.push({ t: "review", at: r.submitted_at ?? LAST, id: r.id, d: r, threads: th });
   }
   // commits between two other events are grouped, like on GitHub
   const others = items.sort((x, y) => x.at.localeCompare(y.at));
@@ -51,7 +54,7 @@ function timeline(d: PrData): Item[] {
   }
   flush();
   out.push(...others.slice(oi));
-  if (d.pr.merged_at) out.push({ t: "event", at: d.pr.merged_at, id: "merged", text: <>merged by <b>{d.pr.merged_by?.login}</b> into <span className="pr-branch">{d.pr.base.ref}</span></>, color: "var(--ai)" });
+  if (d.pr.merged_at) out.push({ t: "event", at: d.pr.merged_at, id: "merged", text: <>merged by <b>{d.pr.merged_by?.login ?? "ghost"}</b> into <span className="pr-branch">{d.pr.base.ref}</span></>, color: "var(--ai)" });
   else if (d.pr.closed_at) out.push({ t: "event", at: d.pr.closed_at, id: "closed", text: <>closed</>, color: "#db5c5c" });
   return out;
 }
@@ -61,7 +64,7 @@ const REVIEW_TEXT: Record<GhReview["state"], [string, string]> = {
   CHANGES_REQUESTED: ["requested changes", "var(--error)"],
   COMMENTED: ["reviewed", "var(--text-2)"],
   DISMISSED: ["review dismissed", "var(--text-dim)"],
-  PENDING: ["pending review", "var(--text-dim)"],
+  PENDING: ["started a review, not submitted yet", "var(--text-dim)"],
 };
 
 export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
@@ -77,7 +80,7 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
 
   // reviewer status: latest decisive review per user, plus pending requests
   const latest = new Map<string, GhReview>();
-  for (const r of d.reviews) if (r.state !== "COMMENTED" || !latest.has(r.user.login)) latest.set(r.user.login, r);
+  for (const r of d.reviews) if (r.state !== "PENDING") if (r.state !== "COMMENTED" || !latest.has(r.user.login)) latest.set(r.user.login, r);
 
   return (
     <div className="pr-overview">
@@ -88,7 +91,7 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
         <div className="row pr-ov-sub">
           <StateBadge state={pr.state} />
           <span>
-            <b>{pr.user.login}</b> wants to merge {d.commits.length} commit{d.commits.length === 1 ? "" : "s"} into <span className="pr-branch">{pr.base.ref}</span> from{" "}
+            <b>{pr.state === "merged" ? pr.merged_by?.login ?? "ghost" : pr.user.login}</b> {pr.state === "merged" ? "merged" : "wants to merge"} {pr.commits} commit{pr.commits === 1 ? "" : "s"} into <span className="pr-branch">{pr.base.ref}</span> from{" "}
             <span className="pr-branch">{pr.head.ref}</span>
           </span>
           <span className="grow" />
@@ -130,7 +133,7 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
                   <Avatar url={it.d.user.avatar_url} login={it.d.user.login} size={28} />
                   <div className="tl-card" style={{ borderColor: color === "var(--text-2)" ? undefined : color }}>
                     <div className="tl-card-head">
-                      <b>{it.d.user.login}</b> <span style={{ color }}>{text}</span> <span className="dim">{relTime(it.at)}</span>
+                      <b>{it.d.user.login}</b> <span style={{ color }}>{text}</span> {it.at !== LAST && <span className="dim">{relTime(it.at)}</span>}
                     </div>
                     {(it.d.body || it.threads.length > 0) && (
                       <div className="tl-card-body">

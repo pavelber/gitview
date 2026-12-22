@@ -1,13 +1,35 @@
 // Workbench state: editor tabs, tool windows, Git tool window tabs, and a small event bus.
 // Panels open things through these functions rather than talking to each other directly.
+import { observable } from "./util/observable";
 import type React from "react";
 import { useSyncExternalStore } from "react";
+import type { MenuItem } from "./ui/overlays";
 
 export interface DiffSide {
   rev: string; // commit hash, ref, or WORKING / INDEX / EMPTY (see git/repo.ts)
   path: string;
   label?: string; // shown above the pane, e.g. "a1b2c3d4" or "Your version"
 }
+
+/** Lines selected (or right-clicked) in one side of a diff. */
+export interface DiffSelection {
+  path: string;
+  rev: string;
+  side: "left" | "right";
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Lines to highlight and scroll to. A new `seq` scrolls there again. */
+export interface DiffFocus {
+  side: "left" | "right";
+  start: number;
+  end: number;
+  seq?: number;
+}
+let focusSeq = 0;
+export const nextFocusSeq = () => ++focusSeq;
 
 export interface DiffRequest {
   title: string; // usually the file path
@@ -16,12 +38,14 @@ export interface DiffRequest {
   /** annotations key (see pr/annotations.ts): review threads / AI notes to show in this diff */
   annotations?: string;
   /** where contents come from when not from the local repository (e.g. the GitHub API) */
+  /** more items for the context menu */
+  menu?: (sel: DiffSelection) => MenuItem[];
   load?: (side: DiffSide) => Promise<{ content: string; binary: boolean; exists: boolean }>;
 }
 
 export type EditorTab =
   | { kind: "file"; id: string; title: string; path: string; line?: number; readOnlyRev?: string }
-  | { kind: "diff"; id: string; title: string; chain: DiffRequest[]; index: number }
+  | { kind: "diff"; id: string; title: string; chain: DiffRequest[]; index: number; focus?: DiffFocus }
   | { kind: "merge"; id: string; title: string; path: string }
   | { kind: "custom"; id: string; title: string; icon?: string; render: () => React.ReactNode };
 
@@ -56,19 +80,13 @@ let s: WbState = {
   gitActive: "log",
   dirty: {},
 };
-const ls = new Set<() => void>();
+const changes = observable(s);
 const set = (p: Partial<WbState>) => {
   s = { ...s, ...p };
-  ls.forEach((l) => l());
+  changes.set(s);
 };
 export const useWb = <T>(sel: (s: WbState) => T): T =>
-  useSyncExternalStore(
-    (cb) => {
-      ls.add(cb);
-      return () => ls.delete(cb);
-    },
-    () => sel(s),
-  );
+  useSyncExternalStore(changes.subscribe, () => sel(s));
 export const wbState = () => s;
 
 // ------------------------------------------------------------------ editor tabs
@@ -101,10 +119,10 @@ export function openFileRevision(path: string, rev: string) {
 }
 
 /** Open a diff; `chain` lets the user move between files with Alt+Left/Right like in JetBrains. */
-export function openDiff(chain: DiffRequest[], index = 0, tabId?: string) {
+export function openDiff(chain: DiffRequest[], index = 0, tabId?: string, focus?: DiffFocus) {
   if (!chain.length) return;
   const id = tabId ?? "diff:" + chain[index].left.rev + ":" + chain[index].right.rev + ":" + chain[index].title;
-  upsertTab({ kind: "diff", id, title: diffTabTitle(chain[index]), chain, index });
+  upsertTab({ kind: "diff", id, title: diffTabTitle(chain[index]), chain, index, focus });
 }
 export function diffTabTitle(r: DiffRequest) {
   const name = r.title.split("/").pop();
@@ -112,7 +130,7 @@ export function diffTabTitle(r: DiffRequest) {
 }
 export function updateDiffIndex(id: string, index: number) {
   const t = s.tabs.find((x) => x.id === id);
-  if (t && t.kind === "diff") upsertTab({ ...t, index, title: diffTabTitle(t.chain[index]) });
+  if (t && t.kind === "diff") upsertTab({ ...t, index, focus: undefined, title: diffTabTitle(t.chain[index]) });
 }
 
 export function openMerge(path: string) {

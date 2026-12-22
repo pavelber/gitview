@@ -1,4 +1,5 @@
 // Shared types/helpers of the Log tab.
+import { stored } from "../util/stored";
 import { useCallback, useState } from "react";
 import type { Commit, LogFilter } from "../git/types";
 
@@ -47,13 +48,7 @@ export const DEFAULT_SETTINGS: LogSettings = {
   onlyAffected: false,
 };
 
-function load(): LogSettings {
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("log.settings") || "{}") };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
+const load = () => stored<LogSettings>("log.settings", DEFAULT_SETTINGS);
 
 export function useLogSettings(): [LogSettings, (patch: Partial<LogSettings>) => void] {
   const [s, setS] = useState<LogSettings>(load);

@@ -2,7 +2,7 @@
 
 A lightweight, Git-centric IDE for Windows and macOS whose Git UI copies the **JetBrains (IntelliJ IDEA / WebStorm) Git integration**: the same Git tool window (Log with branches, graph, changed files and details), Commit tool window, branches popup, context menus, dialogs and shortcuts. Anyone who uses JetBrains Git should be able to use it with no learning curve.
 
-On top of that it has a **GitHub pull request viewer** and **AI explanations of pull requests**, written by a coding agent you already have on your machine.
+On top of that it has a **GitHub pull request viewer** and **AI explanations of pull requests and answers to your questions about them**, written by a coding agent you already have on your machine.
 
 Stack: **Tauri 2** (thin Rust layer) + **React/TypeScript** + **Monaco** editor and diff, calling the **git CLI**. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the extracted JetBrains menu spec in [docs/jetbrains-git-ui-spec.md](docs/jetbrains-git-ui-spec.md).
 
@@ -15,6 +15,11 @@ Stack: **Tauri 2** (thin Rust layer) + **React/TypeScript** + **Monaco** editor 
   - **Route**: a step-by-step walk through the change, with notes placed on the exact diff lines;
   - **Files**: the same notes, file by file;
   - three detail levels (Brief / Normal / Detailed, `Alt+[` / `Alt+]`); the UI is English, the explanations are in the language chosen in Settings.
+- **Ask** (AI) — a conversation about the pull request you are reading, in the *Ask* tab next to *Files* and *Commits*:
+  - select lines in a diff and choose *Ask About Selected Lines…* in the context menu, or just type a question;
+  - the agent gets the pull request, the whole file you are looking at and the earlier answers, but not the rest of the repository;
+  - places in the code named in an answer are links that open the diff at that line; answers are in the language of the question;
+  - conversations are kept on this computer (`ai-cache` in GitViewer's data folder) until you delete them.
 
 ![Review Guide: map](docs/screenshots/ai/R3-guide-map-ru.jpg)
 ![Review Guide: route, notes in the diff](docs/screenshots/ai/R4-guide-route-ru.jpg)
@@ -26,7 +31,7 @@ Stack: **Tauri 2** (thin Rust layer) + **React/TypeScript** + **Monaco** editor 
   - Windows: `winget install --id Git.Git -e`
   - macOS: `xcode-select --install` (Apple's Command Line Tools) or `brew install git`
 - **GitHub sign-in: nothing to do** if `git push` over HTTPS to GitHub already works — GitViewer asks git's credential helper (Git Credential Manager on Windows, the Keychain on macOS) for the token it already has (read-only, kept in memory). Otherwise use *Log In with Git…* (opens the browser sign-in of Git Credential Manager) or *Log In with Token…* in the Pull Requests window. Public repositories also work anonymously (with GitHub's low rate limit).
-- **For AI explanations**: one of these coding agents, installed and signed in. GitViewer never calls an AI API itself and needs no API key: it runs the agent with your own subscription, without tools, in an empty folder.
+- **For AI explanations and questions**: one of these coding agents, installed and signed in. GitViewer never calls an AI API itself and needs no API key: it runs the agent with your own subscription, without tools, in an empty folder.
 
   | Agent | Install on Windows (PowerShell) | Install on macOS (Terminal) | Sign in |
   |---|---|---|---|
@@ -124,7 +129,7 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml
 
 ## Data on disk
 
-`ai-cache` in GitViewer's data folder keeps finished explanations (per PR head commit and language); delete it any time. While an agent runs, its prompt sits in `ai-runs/<job>` there and is removed when the run ends. The data folder is `%LOCALAPPDATA%\GitViewer` on Windows and `~/Library/Application Support/GitViewer` on macOS. A token typed into *Log In with Token…* is kept in Windows Credential Manager or the macOS Keychain; a token from git's credential manager is never written by GitViewer.
+`ai-cache` in GitViewer's data folder keeps explanations (of the last explained version of each PR, per language) and conversations. *Settings › Tools › AI Explanations › Saved data* deletes them. While an agent runs, its prompt sits in `ai-runs/<job>` there and is removed when the run ends. The data folder is `%LOCALAPPDATA%\GitViewer` on Windows and `~/Library/Application Support/GitViewer` on macOS. A token typed into *Log In with Token…* is kept in Windows Credential Manager or the macOS Keychain; a token from git's credential manager is never written by GitViewer.
 
 ## Icons
 

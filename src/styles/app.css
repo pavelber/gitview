@@ -727,3 +727,35 @@ button.link { background: none; border: none; padding: 0; font: inherit; text-al
 .set-fix ol { margin: 0; padding-left: 18px; font-size: var(--fs-base); display: flex; flex-direction: column; gap: 4px; }
 .ai-agents .dim { white-space: normal; overflow-wrap: anywhere; }
 .sys-cmd code { overflow-wrap: anywhere; }
+
+/* Ask: questions about a pull request */
+.ask { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ask-log { flex: 1; min-height: 0; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 14px; user-select: text; }
+.ask-empty { display: flex; flex-direction: column; gap: 8px; line-height: 1.5; }
+.ask-empty p { margin: 0; }
+.ask-empty .btn { height: auto; min-height: 28px; padding: 4px 10px; text-align: left; white-space: normal; }
+.ask-item { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ask-q { align-self: flex-end; max-width: 92%; min-width: 0; padding: 6px 10px; border-radius: 8px; background: var(--sel); color: var(--text); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-place { font-family: var(--font-mono); font-size: var(--fs-md); color: #a9c4fb; }
+.ask-wait { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.ask-a { line-height: 1.5; overflow-wrap: anywhere; }
+.ask-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--fs-sm); color: var(--text-dim); }
+.ask-problem { padding: 12px; max-width: none; }
+.ask-problem h2 { font-size: var(--fs-lg); }
+.ask-ref { white-space: normal; overflow-wrap: anywhere; }
+.ask-form { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border-2); }
+.ask-form textarea { width: 100%; height: auto; min-height: 44px; padding: 5px 8px; resize: none; line-height: 1.45; font-family: var(--font-ui); }
+.ask-context { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--fs-md); }
+.md-text > :first-child { margin-top: 0; }
+.md-text > :last-child { margin-bottom: 0; }
+.md-text p { margin: 8px 0; white-space: pre-wrap; }
+.md-text ul, .md-text ol { margin: 8px 0; padding-left: 20px; }
+.md-text li { margin: 3px 0; white-space: pre-wrap; }
+.md-text pre { overflow: auto; }
+
+/* open pull request: one line each for state, branches and links */
+.pr-details-line { gap: 6px; min-width: 0; white-space: nowrap; }
+.pr-details-line > .link { flex: none; }
+.pr-details-line .pr-base { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.pr-details-line .ai-entry { min-width: 0; padding: 2px 8px; gap: 6px; }
+.pr-commit-filter > .link { flex: none; white-space: nowrap; }

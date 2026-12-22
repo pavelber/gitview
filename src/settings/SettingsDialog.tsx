@@ -5,13 +5,14 @@ import { DialogFooter } from "../ui/DialogFooter";
 import { tab } from "../ui/a11y";
 import { IS_WIN, IS_MAC } from "../system/programs";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { showDialog } from "../ui/overlays";
+import { confirmDialog, notify, showDialog } from "../ui/overlays";
 import { gitStatus, checkGit, type GitCheck } from "../system/git";
 import { authVersion, currentAuth, onAuthChange, ensureAuth } from "../github/auth";
 import { gitLogin, logOut, tokenDialog } from "../pr/common";
 import { makeGhRepo } from "../github/api";
 import { aiSettings, saveAiSettings, LANGUAGES, type AiSettings, type AgentId } from "../pr/ai/settings";
-import { agentStatus, AUTO_ORDER, type AgentStatus, type ConcreteAgent } from "../pr/ai/agents";
+import { AGENTS, agentStatus, agentTitle, AUTO_ORDER, type AgentStatus, type ConcreteAgent } from "../pr/ai/agents";
+import { deleteAiData } from "../pr/ai/data";
 import { refreshInline } from "../pr/ai/store";
 import { setDetail } from "../pr/ai/state";
 import { DETAIL_NAMES, type Detail } from "../pr/ai/types";
@@ -151,7 +152,15 @@ function GitHubPage() {
 
 // ------------------------------------------------------------------ Tools › AI Explanations
 
-const AGENT_NAMES: Record<AgentId, string> = { auto: "Detect automatically", claude: "Claude Code", codex: "Codex CLI", grok: "Grok Build (formerly Cursor Agent)", custom: "Custom command" };
+const AGENT_IDS: AgentId[] = ["auto", ...(Object.keys(AGENTS) as ConcreteAgent[])];
+
+async function askToDelete() {
+  if (!(await confirmDialog("Delete Saved Data", "Delete the saved explanations and conversations of all pull requests?", "Delete"))) return;
+  await deleteAiData().then(
+    () => notify({ type: "info", title: "Explanations and conversations deleted" }),
+    (e) => notify({ type: "error", title: "Cannot delete the saved data", message: String(e?.message || e) }),
+  );
+}
 
 function AiPage({ s, set }: { s: AiSettings; set: (p: Partial<AiSettings>) => void }) {
   const [status, setStatus] = useState<AgentStatus[] | null>(null);
@@ -180,9 +189,9 @@ function AiPage({ s, set }: { s: AiSettings; set: (p: Partial<AiSettings>) => vo
       <label className="set-row">
         <span className="set-label">Agent:</span>
         <select className="input" value={s.agent} onChange={(e) => set({ agent: e.target.value as AgentId, agentPath: "" })}>
-          {(Object.keys(AGENT_NAMES) as AgentId[]).map((id) => (
+          {AGENT_IDS.map((id) => (
             <option key={id} value={id}>
-              {AGENT_NAMES[id]}
+              {agentTitle(id)}
             </option>
           ))}
         </select>
@@ -232,7 +241,7 @@ function AiPage({ s, set }: { s: AiSettings; set: (p: Partial<AiSettings>) => vo
             <span className="set-label">Arguments:</span>
             <input className="input grow" value={s.customArgs} onChange={(e) => set({ customArgs: e.target.value })} />
           </label>
-          <div className="set-hint">The prompt (with the JSON schema) is sent to standard input; the program must print the JSON answer to standard output.</div>
+          <div className="set-hint">The prompt is sent to standard input; the program must print its answer to standard output: JSON for explanations (the prompt has the schema), text for questions.</div>
         </>
       )}
       {s.agent !== "custom" && (
@@ -295,6 +304,15 @@ function AiPage({ s, set }: { s: AiSettings; set: (p: Partial<AiSettings>) => vo
         <input type="checkbox" checked={s.inDiff} onChange={(e) => set({ inDiff: e.target.checked })} />
         Show explanations inside pull request diffs
       </label>
+
+      <div className="set-group">Saved data</div>
+      <div className="set-row">
+        <span className="set-label">On this computer:</span>
+        <button className="btn" onClick={() => void askToDelete()}>
+          Delete Explanations and Conversations…
+        </button>
+      </div>
+      <div className="set-hint">Explanations are kept for the last version of each pull request, conversations until you delete them.</div>
     </>
   );
 }

@@ -1,5 +1,6 @@
 // JetBrains "Branches" popup (VCS widget / Ctrl+Shift+`): search field, top actions,
 // Recent / Local / Remote / Tags sections, and a per-branch submenu.
+import { stored } from "../util/stored";
 import { keyLabel } from "../system/keys";
 import { option } from "../ui/a11y";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -33,11 +34,7 @@ function favKey() {
   return "gv.favBranches:" + (getState().repo?.root ?? "");
 }
 function loadFavs(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(favKey()) || "[]") as string[]);
-  } catch {
-    return new Set();
-  }
+  return new Set(stored<string[]>(favKey(), []));
 }
 
 function wrapMenu(items: MenuItem[], close: () => void): MenuItem[] {

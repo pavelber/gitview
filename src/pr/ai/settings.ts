@@ -1,4 +1,6 @@
 // Settings › Tools › AI Explanations.
+import { observable } from "../../util/observable";
+import { stored } from "../../util/stored";
 import type { Detail } from "./types";
 
 export type AgentId = "auto" | "claude" | "codex" | "grok" | "custom";
@@ -37,17 +39,11 @@ const DEFAULTS: AiSettings = {
   timeoutMin: 10,
 };
 
-const subs = new Set<() => void>();
+const changes = observable(0);
 let cached: AiSettings | null = null;
 
 export function aiSettings(): AiSettings {
-  if (!cached) {
-    try {
-      cached = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("ai.settings") || "{}") };
-    } catch {
-      cached = { ...DEFAULTS };
-    }
-  }
+  cached ??= { ...stored("ai.settings", DEFAULTS) };
   if (!cached!.language.trim()) cached!.language = "English";
   if ((cached!.agent as string) === "cursor") {
     // Cursor Agent became Grok Build: its program path and model names do not carry over.
@@ -59,11 +55,6 @@ export function aiSettings(): AiSettings {
 export function saveAiSettings(s: AiSettings) {
   cached = { ...s, language: s.language.trim() || "English" };
   localStorage.setItem("ai.settings", JSON.stringify(cached));
-  subs.forEach((f) => f());
+  changes.set(changes.get() + 1);
 }
-export const subscribeAiSettings = (f: () => void) => {
-  subs.add(f);
-  return () => {
-    subs.delete(f);
-  };
-};
+export const subscribeAiSettings = changes.subscribe;
