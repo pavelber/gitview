@@ -1,6 +1,6 @@
 [package]
 name = "gitviewer"
-version = "0.1.0"
+version = "0.2.0"
 description = "GitViewer - a Git-centric IDE modelled after the JetBrains Git integration"
 authors = ["Pavel Bernshtam"]
 edition = "2024"

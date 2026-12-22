@@ -1,5 +1,7 @@
 # Builds GitViewer for Windows and macOS and publishes a GitHub release.
 # Start it by pushing a tag:  git tag v0.1.0 ; git push origin v0.1.0
+# Before tagging: raise the version (package.json, package-lock.json, src-tauri/Cargo.toml,
+# Cargo.lock, tauri.conf.json) and rewrite "What's new" in releaseBody below.
 # The release is created as a draft and published only when every build has succeeded.
 name: Release
 
@@ -69,6 +71,16 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           releaseBody: |
+            ## What's new
+
+            - **macOS:** native menu, Cmd shortcuts, dark theme, Mac button order in dialogs
+            - **Cancel** a running fetch, pull, push, clone or commit
+            - **GitHub token** is kept in Windows Credential Manager / macOS Keychain
+            - **No lost work:** New File never empties an existing file, a file changed on disk is not overwritten without asking, non-UTF-8 files are read-only, merge and diff edits survive switching tabs
+            - **Commit and push:** push sends only the checked branches; commits work after `git rm` / `git mv` and during a merge; amend without files changes only the message
+            - **Merge tool:** Ignore on one side keeps what was taken from the other
+            - SVG icons, better contrast, keyboard and screen reader support
+
             ## Download
 
             | System | File |
