@@ -127,20 +127,37 @@ export function activateTab(id: string) {
   set({ active: id });
 }
 
+/** Asks before a tab with unsaved work is closed by the user; resolves to true to close it. */
+const closeGuards = new Map<string, () => Promise<boolean>>();
+export function setCloseGuard(id: string, guard: (() => Promise<boolean>) | null) {
+  if (guard) closeGuards.set(id, guard);
+  else closeGuards.delete(id);
+}
+/** Close a tab on the user's request. */
+export async function requestCloseTab(id: string) {
+  const guard = closeGuards.get(id);
+  if (!guard || (await guard())) closeTab(id);
+}
+const hasUnsaved = (t: EditorTab) => closeGuards.has(t.id) || (t.kind === "file" && s.dirty[t.path]);
+
 export function closeTab(id: string) {
   const i = s.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  const closed = s.tabs[i];
   const tabs = s.tabs.filter((t) => t.id !== id);
   let active = s.active;
   if (active === id) active = tabs[Math.min(i, tabs.length - 1)]?.id ?? null;
   set({ tabs, active });
+  emit("tabs:closed", [closed]);
 }
-export function closeOtherTabs(id: string) {
-  set({ tabs: s.tabs.filter((t) => t.id === id || (t.kind === "file" && s.dirty[t.path])), active: id });
+function keepTabs(keep: (t: EditorTab) => boolean, active: string | null) {
+  const closed = s.tabs.filter((t) => !keep(t));
+  const tabs = s.tabs.filter(keep);
+  set({ tabs, active: active ?? tabs[0]?.id ?? null });
+  emit("tabs:closed", closed);
 }
-export function closeAllTabs() {
-  set({ tabs: s.tabs.filter((t) => t.kind === "file" && s.dirty[t.path]), active: null });
-}
+export const closeOtherTabs = (id: string) => keepTabs((t) => t.id === id || !!hasUnsaved(t), id);
+export const closeAllTabs = () => keepTabs((t) => !!hasUnsaved(t), null);
 export function setDirty(path: string, dirty: boolean) {
   if (!!s.dirty[path] === dirty) return;
   set({ dirty: { ...s.dirty, [path]: dirty } });

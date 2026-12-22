@@ -219,6 +219,9 @@ export const WORKING = "<working>";
 export const INDEX = "<index>";
 export const EMPTY = "<empty>";
 
+/** Paths are file names, not patterns: "[id].tsx" must not match "i.tsx". */
+const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
+
 export interface RunOptions {
   input?: string;
   env?: Record<string, string>;
@@ -297,15 +300,6 @@ export class Repo {
     return { ...s, operation: await this.operation() };
   }
 
-  /** During a rebase, the branch being rebased (status reports detached HEAD). */
-  async rebasingBranch(): Promise<string | null> {
-    for (const d of ["rebase-merge", "rebase-apply"]) {
-      const f = await backend.readTextFile(`${this.gitDir}/${d}/head-name`);
-      if (f.exists) return f.content.trim().replace(/^refs\/heads\//, "");
-    }
-    return null;
-  }
-
   // ---------------------------------------------------------------- log
 
   async log(filter: LogFilter, skip: number, limit: number): Promise<Commit[]> {
@@ -321,7 +315,7 @@ export class Repo {
     if (filter.paths?.length) args.push("--parents");
     if (filter.branches?.length) args.push(...filter.branches.map((b) => assertRef(b, "branch")));
     else args.push("--branches", "--remotes", "--tags", "HEAD");
-    if (filter.paths?.length) args.push("--", ...filter.paths);
+    args.push("--", ...(filter.paths ?? [])); // "--": a branch may be named like a file
     const r = await this.q(args, { allowFail: true });
     if (r.code !== 0) {
       if (/does not have any commits|bad default revision|unknown revision/.test(r.stderr)) return [];
@@ -330,7 +324,7 @@ export class Repo {
     let commits = parseLog(r.stdout);
     // If the text looks like a hash, also find the commit by hash (JetBrains matches hashes too).
     if (filter.text && skip === 0 && /^[0-9a-f]{4,40}$/i.test(filter.text)) {
-      const h = await this.q(["log", "-1", "--decorate=full", `--format=${LOG_FORMAT}`, filter.text], { allowFail: true });
+      const h = await this.q(["log", "-1", "--decorate=full", `--format=${LOG_FORMAT}`, filter.text, "--"], { allowFail: true });
       if (h.code === 0) {
         const extra = parseLog(h.stdout).filter((c) => !commits.some((x) => x.hash === c.hash));
         commits = [...extra, ...commits];
@@ -378,6 +372,7 @@ export class Repo {
   async diffFiles(a: string, b: string): Promise<FileChange[]> {
     const args = ["diff", "--name-status", "-z", "-M", assertRef(a)];
     if (b !== WORKING) args.push(assertRef(b));
+    args.push("--");
     const r = await this.q(args);
     return parseNameStatus(r.stdout);
   }
@@ -430,11 +425,11 @@ export class Repo {
   }
 
   /** Content of a file at a revision. Supports WORKING, INDEX, EMPTY. */
-  async fileAt(rev: string, path: string): Promise<{ content: string; binary: boolean; exists: boolean }> {
+  async fileAt(rev: string, path: string): Promise<{ content: string; binary: boolean; exists: boolean; utf8?: boolean }> {
     if (rev === EMPTY) return { content: "", binary: false, exists: false };
     if (rev === WORKING) {
       const f = await backend.readTextFile(this.abs(path));
-      return { content: f.content, binary: f.binary, exists: f.exists };
+      return { content: f.content, binary: f.binary, exists: f.exists, utf8: f.utf8 };
     }
     const spec = rev === INDEX ? `:${path}` : `${assertRef(rev)}:${path}`;
     const r = await this.q(["show", spec], { allowFail: true });
@@ -526,18 +521,6 @@ export class Repo {
     return this.run(["checkout", ...(opts.force ? ["--force"] : []), assertRef(ref), "--"]);
   }
 
-  /** Checkout a remote branch: creates a tracking local branch (or checks out an existing one). */
-  async checkoutRemote(remoteBranch: string, localName?: string) {
-    const local = localName || remoteBranch.split("/").slice(1).join("/");
-    const exists = await this.revParse("refs/heads/" + local);
-    if (exists) return this.checkout(local);
-    return this.run(["checkout", "-b", assertRef(local, "branch name"), "--track", assertRef(remoteBranch)]);
-  }
-
-  checkoutDetached(rev: string) {
-    return this.run(["checkout", "--detach", assertRef(rev)]);
-  }
-
   createBranch(name: string, from: string | null, checkout: boolean, overwrite = false) {
     assertRef(name, "branch name");
     if (checkout) return this.run(["checkout", overwrite ? "-B" : "-b", name, ...(from ? [assertRef(from)] : [])]);
@@ -548,20 +531,9 @@ export class Repo {
     return this.run(["branch", "-m", assertRef(oldName), assertRef(newName, "branch name")]);
   }
 
-  deleteBranch(name: string, force = false) {
-    return this.run(["branch", force ? "-D" : "-d", assertRef(name)]);
-  }
-
   deleteRemoteBranch(remoteBranch: string) {
     const [remote, ...rest] = remoteBranch.split("/");
     return this.run(["push", assertRef(remote), "--delete", assertRef(rest.join("/"))]);
-  }
-
-  createTag(name: string, rev: string, message?: string) {
-    const args = ["tag"];
-    if (message) args.push("-a", "-m", message);
-    args.push(assertRef(name, "tag name"), assertRef(rev));
-    return this.run(args);
   }
 
   deleteTag(name: string) {
@@ -569,24 +541,6 @@ export class Repo {
   }
 
   // ---------------------------------------------------------------- merge / rebase / cherry-pick
-
-  merge(ref: string, opts: { noFf?: boolean; ffOnly?: boolean; squash?: boolean; noCommit?: boolean; message?: string } = {}) {
-    const args = ["merge"];
-    if (opts.noFf) args.push("--no-ff");
-    if (opts.ffOnly) args.push("--ff-only");
-    if (opts.squash) args.push("--squash");
-    if (opts.noCommit) args.push("--no-commit");
-    if (opts.message) args.push("-m", opts.message);
-    else args.push("--no-edit");
-    args.push(assertRef(ref));
-    return this.run(args, { allowFail: true });
-  }
-
-  rebase(onto: string, branch?: string) {
-    const args = ["rebase", assertRef(onto)];
-    if (branch) args.push(assertRef(branch));
-    return this.run(args, { allowFail: true, env: { GIT_EDITOR: "true" } });
-  }
 
   /**
    * Interactive rebase with a prepared todo list. `base` is the commit *below* the first
@@ -624,7 +578,7 @@ export class Repo {
   }
 
   reset(rev: string, mode: "soft" | "mixed" | "hard" | "keep") {
-    return this.run(["reset", `--${mode}`, assertRef(rev)]);
+    return this.run(["reset", `--${mode}`, assertRef(rev), "--"]);
   }
 
   /** Continue / abort the operation in progress. */
@@ -664,7 +618,7 @@ export class Repo {
     const args = ["log", "--decorate=full", `--format=${LOG_FORMAT}`, "--max-count=1000", assertRef(source)];
     if (exists) args.push("^" + remoteRef);
     else args.push("--not", "--remotes=" + remote);
-    const r = await this.q(args, { allowFail: true });
+    const r = await this.q([...args, "--"]);
     return parseLog(r.stdout);
   }
 
@@ -676,19 +630,34 @@ export class Repo {
     if (opts.amend) args.push("--amend");
     if (opts.author) args.push(`--author=${opts.author}`);
     if (opts.signOff) args.push("--signoff");
-    if (paths) {
-      if (paths.length) await this.run(["add", "-A", "--", ...paths]);
-      args.push("--only", "--", ...paths);
-    }
-    return this.run(args, { input: message });
+    if (!paths?.length) return this.run(opts.amend ? [...args, "--only"] : args, { input: message }); // --only: just the message
+    // `git add` refuses paths that exist neither on disk nor in the index: files removed by
+    // `git rm`, old names of `git mv`. These are staged already.
+    const known = await this.q(["ls-files", "-z", "--cached", "--others", "--", ...paths], { env: LITERAL });
+    const there = new Set(known.stdout.split("\0"));
+    const toAdd = paths.filter((p) => there.has(p));
+    if (toAdd.length) await this.run(["add", "-A", "--", ...toAdd], { env: LITERAL });
+    const r = await this.run([...args, "--only", "--", ...paths], { input: message, env: LITERAL, allowFail: true });
+    if (r.code === 0) return r;
+    // git commits a merge or cherry-pick only as a whole (see `wholeCommitExtras`)
+    if (/cannot do a partial commit during/.test(r.stderr)) return this.run(args, { input: message });
+    throw new GitError((r.stderr || r.stdout).trim(), r, args);
+  }
+
+  /** Staged files that a commit of `paths` will contain too, because git cannot commit part of a merge. */
+  wholeCommitExtras(status: RepoStatus | null, paths: string[]): string[] {
+    if (status?.operation !== "merge" && status?.operation !== "cherry-pick") return [];
+    return status.files.filter((f) => f.staged && !paths.includes(f.path)).map((f) => f.path);
+  }
+
+  /** Are there merge commits after `base` (null = in the whole history)? A rebase would flatten them. */
+  async hasMergesSince(base: string | null): Promise<boolean> {
+    const r = await this.q(["rev-list", "--merges", "--max-count=1", base ? `${assertRef(base)}..HEAD` : "HEAD", "--"]);
+    return !!r.stdout.trim();
   }
 
   add(paths: string[]) {
-    return this.run(["add", "-A", "--", ...paths]);
-  }
-
-  unstage(paths: string[]) {
-    return this.run(["restore", "--staged", "--", ...paths], { allowFail: true });
+    return this.run(["add", "-A", "--", ...paths], { env: LITERAL });
   }
 
   /** Rollback local changes (JetBrains "Rollback"). Added files become unversioned unless deleteAdded. */
@@ -699,11 +668,11 @@ export class Repo {
       const paths = tracked.flatMap((f) => (f.orig ? [f.path, f.orig] : [f.path]));
       // Renamed: remove new path from index, restore old one.
       const renamedNew = tracked.filter((f) => f.orig).map((f) => f.path);
-      if (renamedNew.length) await this.run(["rm", "--cached", "--quiet", "--", ...renamedNew], { allowFail: true });
-      await this.run(["restore", "--source=HEAD", "--staged", "--worktree", "--", ...paths.filter((p) => !renamedNew.includes(p))]);
+      if (renamedNew.length) await this.run(["rm", "--cached", "--quiet", "--", ...renamedNew], { allowFail: true, env: LITERAL });
+      await this.run(["restore", "--source=HEAD", "--staged", "--worktree", "--", ...paths.filter((p) => !renamedNew.includes(p))], { env: LITERAL });
     }
     if (added.length) {
-      await this.run(["rm", "--cached", "--quiet", "-r", "--", ...added.map((f) => f.path)], { allowFail: true });
+      await this.run(["rm", "--cached", "--quiet", "-r", "--", ...added.map((f) => f.path)], { allowFail: true, env: LITERAL });
       if (deleteAdded) for (const f of added) await backend.removePath(this.abs(f.path));
     }
   }
@@ -714,7 +683,7 @@ export class Repo {
 
   /** Revert a file to a given revision ("Get from revision"). */
   checkoutFileFromRevision(rev: string, paths: string[]) {
-    return this.run(["checkout", assertRef(rev), "--", ...paths]);
+    return this.run(["checkout", assertRef(rev), "--", ...paths], { env: LITERAL });
   }
 
   // ---------------------------------------------------------------- conflicts
@@ -737,15 +706,7 @@ export class Repo {
 
   async markResolved(path: string, content: string) {
     await backend.writeTextFile(this.abs(path), content);
-    await this.run(["add", "--", path]);
-  }
-
-  /** 3-way merge text with conflict markers (git merge-file -p --diff3). */
-  async mergeFileText(ours: string, base: string, theirs: string): Promise<{ text: string; conflicts: number }> {
-    const [o, b, t] = await Promise.all([backend.writeTempFile(ours), backend.writeTempFile(base), backend.writeTempFile(theirs)]);
-    const r = await this.q(["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", o, b, t], { allowFail: true });
-    await Promise.all([o, b, t].map((p) => backend.removePath(p)));
-    return { text: r.stdout, conflicts: r.code > 0 ? r.code : 0 };
+    await this.run(["add", "--", path], { env: LITERAL });
   }
 
   // ---------------------------------------------------------------- stash
@@ -807,11 +768,7 @@ export class Repo {
   }
 
   async diffPatch(paths: string[]): Promise<string> {
-    return (await this.q(["diff", "HEAD", "--", ...paths])).stdout;
-  }
-
-  isAncestor(a: string, b: string) {
-    return this.q(["merge-base", "--is-ancestor", assertRef(a), assertRef(b)], { allowFail: true }).then((r) => r.code === 0);
+    return (await this.q(["diff", "HEAD", "--", ...paths], { env: LITERAL })).stdout;
   }
 
   async isPushed(hash: string): Promise<boolean> {

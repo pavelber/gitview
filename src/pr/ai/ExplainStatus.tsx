@@ -1,6 +1,6 @@
 // What the review guide shows before an explanation exists: start, progress, or a problem with
 // exact steps to fix it (agent missing, not signed in, failed run).
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { backend } from "../../backend";
 import type { PrData } from "../model";
 import type { Step } from "./agents";

@@ -1,4 +1,5 @@
 // Overlay host: context menus, popups, modal dialogs and notification balloons.
+import { isMod, keyLabel } from "../system/keys";
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./Icon";
 
@@ -193,7 +194,7 @@ function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: 
             >
               <span className="micon">{it.checked ? "✓" : it.icon ? <Icon name={it.icon} /> : null}</span>
               <span className="mtext">{it.text}</span>
-              {it.shortcut && <span className="mshort">{it.shortcut}</span>}
+              {it.shortcut && <span className="mshort">{keyLabel(it.shortcut)}</span>}
               {it.children && <span className="msub">▶</span>}
             </div>
           );
@@ -299,7 +300,7 @@ function DialogFrame({ title, onClose, children, width, height }: { title: strin
         e.preventDefault();
         primary.click();
       }
-    } else if (e.key === "Enter" && e.ctrlKey) {
+    } else if (e.key === "Enter" && isMod(e)) {
       ref.current?.querySelector<HTMLButtonElement>(".dfooter .btn.primary:not(:disabled)")?.click();
     }
     e.stopPropagation();

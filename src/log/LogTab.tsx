@@ -1,8 +1,9 @@
 // Git tool window > Log tab: Branches pane | commit table with graph | changed files + details.
+import { isKey } from "../system/keys";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Split } from "../ui/Split";
 import { inputDialog, notify, showContextMenu } from "../ui/overlays";
-import { getState, refreshAll, repo, useApp } from "../store";
+import { refreshAll, repo, useApp } from "../store";
 import { actions } from "../actions/gitActions";
 import { layoutGraph } from "../git/graph";
 import type { Branch, Commit } from "../git/types";
@@ -172,22 +173,21 @@ export function LogTab() {
   const onKeyDown = (e: React.KeyboardEvent) => {
     const t = e.target as HTMLElement;
     const inInput = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
-    const k = e.key.toLowerCase();
-    if (e.ctrlKey && k === "f5") {
+    if (isKey(e, "Ctrl+F5")) {
       refresh();
-    } else if (e.ctrlKey && k === "l") {
+    } else if (isKey(e, "Ctrl+L")) {
       searchRef.current?.focus();
       searchRef.current?.select();
-    } else if ((e.ctrlKey && k === "f") || (e.altKey && e.key === "F3")) {
+    } else if (isKey(e, "Ctrl+F") || isKey(e, "Alt+F3")) {
       if (inInput && t.closest(".log-branches")) return;
       void goToRef();
     } else if (inInput) {
       return;
-    } else if (e.ctrlKey && e.altKey && e.shiftKey && k === "c" && selected.length) {
+    } else if (isKey(e, "Ctrl+Alt+Shift+C") && selected.length) {
       copyText(selected.map((c) => c.hash).join("\n"));
-    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && k === "c" && selected.length && t.closest(".log-table")) {
+    } else if (isKey(e, "Ctrl+C") && selected.length && t.closest(".log-table")) {
       copyText(selected.map((c) => c.hash).join("\n"));
-    } else if (e.ctrlKey && e.altKey && k === "n" && selected.length === 1 && t.closest(".log-table")) {
+    } else if (isKey(e, "Ctrl+Alt+N") && selected.length === 1 && t.closest(".log-table")) {
       void actions.newBranchDialog(selected[0].hash);
     } else if (e.key === "F2" && selected.length === 1 && t.closest(".log-table")) {
       if (headSet?.has(selected[0].hash)) void actions.editCommitMessage(selected[0].hash);

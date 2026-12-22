@@ -1,4 +1,5 @@
 // File History tab (JetBrains "Show History"): commit table following renames + diff preview + details.
+import { isKey, isMod, withKeys } from "../system/keys";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { repo, useApp } from "../store";
 import { EMPTY, WORKING } from "../git/repo";
@@ -55,7 +56,7 @@ export function CommitTable({
   };
   const click = (e: React.MouseEvent, i: number) => {
     const h = rows[i].hash;
-    if (e.ctrlKey || e.metaKey) onSelect(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h]);
+    if (isMod(e)) onSelect(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h]);
     else if (e.shiftKey && anchor.current >= 0) {
       const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
       onSelect(rows.slice(a, b + 1).map((r) => r.hash));
@@ -87,7 +88,7 @@ export function CommitTable({
     else if (e.key === "PageDown") go(cur + 10);
     else if (e.key === "PageUp") go(cur - 10);
     else if (e.key === "Enter" && cur >= 0) onOpen?.(rows[cur]);
-    else if (e.key === "a" && e.ctrlKey) onSelect(rows.map((r) => r.hash));
+    else if (isKey(e, "Ctrl+A")) onSelect(rows.map((r) => r.hash));
     else return;
     e.preventDefault();
   };
@@ -306,10 +307,10 @@ function FileHistory({ path, tabId }: { path: string; tabId: string }) {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") showDiff();
-    else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "a" && current) showAffectedFiles(current);
-    else if (e.ctrlKey && e.altKey && e.shiftKey && e.key.toLowerCase() === "c") copyRev();
-    else if (e.ctrlKey && e.key === "F5") load();
+    if (isKey(e, "Ctrl+D")) showDiff();
+    else if (isKey(e, "Alt+Shift+A") && current) showAffectedFiles(current);
+    else if (isKey(e, "Ctrl+Alt+Shift+C")) copyRev();
+    else if (isKey(e, "Ctrl+F5")) load();
     else return;
     e.preventDefault();
   };
@@ -344,9 +345,9 @@ function FileHistory({ path, tabId }: { path: string; tabId: string }) {
   return (
     <div className="col grow" style={{ height: "100%" }}>
       <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)" }}>
-        <button className="tbtn" title="Refresh (Ctrl+F5)" onClick={load}><Icon name="refresh" /></button>
-        <button className="tbtn" title="Show Diff (Ctrl+D)" disabled={!current} onClick={() => showDiff()}><Icon name="diff" /></button>
-        <button className="tbtn" title="Show All Affected Files (Alt+Shift+A)" disabled={!current} onClick={() => current && showAffectedFiles(current)}><Icon name="vcs/changes" /></button>
+        <button className="tbtn" title={withKeys("Refresh (Ctrl+F5)")} onClick={load}><Icon name="refresh" /></button>
+        <button className="tbtn" title={withKeys("Show Diff (Ctrl+D)")} disabled={!current} onClick={() => showDiff()}><Icon name="diff" /></button>
+        <button className="tbtn" title={withKeys("Show All Affected Files (Alt+Shift+A)")} disabled={!current} onClick={() => current && showAffectedFiles(current)}><Icon name="vcs/changes" /></button>
         <span className="tsep" />
         <button className="tbtn" title="View Options" onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();

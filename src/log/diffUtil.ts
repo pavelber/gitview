@@ -2,7 +2,6 @@
 import { EMPTY, WORKING } from "../git/repo";
 import type { FileChange } from "../git/types";
 import type { DiffRequest } from "../workbench";
-import { openDiff } from "../workbench";
 import { repo, runTask } from "../store";
 import { notify } from "../ui/overlays";
 import { EMPTY_TREE } from "./common";
@@ -20,10 +19,6 @@ export function buildChain(changes: FileChange[], leftRev: string | undefined, r
       right: { rev: rrev, path: f.path, label: lbl(rrev) },
     };
   });
-}
-
-export function showChainDiff(changes: FileChange[], leftRev: string | undefined, rightRev: string, index: number) {
-  openDiff(buildChain(changes, leftRev, rightRev), index);
 }
 
 export function compareWithLocalChain(changes: FileChange[], rev: string): DiffRequest[] {

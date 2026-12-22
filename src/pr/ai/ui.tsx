@@ -1,4 +1,5 @@
 // Shared pieces of the explanation views: detail switch, prose with `code`, sparkle mark, chapter kinds.
+import { isKey, withKeys } from "../../system/keys";
 import React, { useSyncExternalStore } from "react";
 import { getDetail, setDetail, subscribeDetail } from "./state";
 import { DETAIL_NAMES, type Detail } from "./types";
@@ -9,7 +10,7 @@ export const useDetail = () => useSyncExternalStore(subscribeDetail, getDetail);
 export function DetailSwitch({ compact }: { compact?: boolean }) {
   const d = useDetail();
   return (
-    <span className={"ai-detail" + (compact ? " compact" : "")} title="Explanation detail (Alt+[ / Alt+])">
+    <span className={"ai-detail" + (compact ? " compact" : "")} title={withKeys("Explanation detail (Alt+[ / Alt+])")}>
       {DETAIL_NAMES.map((n, i) => (
         <span key={n} className={"seg" + (i === d ? " on" : "")} title={compact ? n : undefined} onMouseDown={(e) => (e.stopPropagation(), setDetail(i as Detail))}>
           {compact ? ["●", "●●", "●●●"][i] : n}
@@ -24,8 +25,9 @@ export function installDetailShortcuts() {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (!e.altKey || e.ctrlKey || (e.key !== "[" && e.key !== "]")) return;
-      const d = getDetail() + (e.key === "]" ? 1 : -1);
+      const more = isKey(e, "Alt+]");
+      if (!more && !isKey(e, "Alt+[")) return;
+      const d = getDetail() + (more ? 1 : -1);
       if (d >= 0 && d <= 2) setDetail(d as Detail);
       e.preventDefault();
     },

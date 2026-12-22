@@ -1,4 +1,5 @@
 // "Changed Files" pane of the Log: tree of files changed by the selected commit(s).
+import { isKey } from "../system/keys";
 import React, { useEffect, useMemo, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
@@ -178,13 +179,13 @@ export function ChangedFiles({ commits, settings, update, paths }: Props) {
         }}
         onKeyDown={(e, ns) => {
           const files = collectItems(ns);
-          if (e.ctrlKey && e.key.toLowerCase() === "d") {
+          if (isKey(e, "Ctrl+D")) {
             showDiff(files[0]);
             e.preventDefault();
-          } else if (e.key === "F4") {
+          } else if (isKey(e, "F4")) {
             edit();
             e.preventDefault();
-          } else if (e.ctrlKey && e.key.toLowerCase() === "c" && files.length) {
+          } else if (isKey(e, "Ctrl+C") && files.length) {
             copyText(files.map((f) => f.path).join("\n"));
             e.preventDefault();
           }

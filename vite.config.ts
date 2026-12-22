@@ -114,10 +114,11 @@ function devBridge(): Plugin {
     git_run: (a) =>
       procRun({ ...a, program: a.program || "git" }, { GIT_TERMINAL_PROMPT: "0", LANG: "C.UTF-8" }),
     read_text_file: async (a) => {
-      if (!fs.existsSync(a.path)) return { content: "", binary: false, size: 0, exists: false };
+      if (!fs.existsSync(a.path)) return { content: "", binary: false, size: 0, exists: false, utf8: true };
       const buf: Buffer = fs.readFileSync(a.path);
       const binary = buf.subarray(0, 8000).includes(0);
-      return { content: binary ? "" : buf.toString("utf8"), binary, size: buf.length, exists: true };
+      const content = binary ? "" : buf.toString("utf8");
+      return { content, binary, size: buf.length, exists: true, utf8: binary || Buffer.from(content, "utf8").equals(buf) };
     },
     write_text_file: async (a) => {
       fs.mkdirSync(nodePath.dirname(a.path), { recursive: true });

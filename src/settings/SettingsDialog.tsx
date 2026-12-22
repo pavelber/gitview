@@ -1,7 +1,8 @@
 // Settings (Ctrl+Alt+S), JetBrains-style: a tree of pages on the left. Only real pages:
 // Version Control › Git (which git is used), Version Control › GitHub (sign-in), Tools › AI Explanations.
+import { GIT_SIGN_IN } from "../github/auth";
 import { IS_WIN, IS_MAC } from "../system/programs";
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { showDialog } from "../ui/overlays";
 import { gitStatus, checkGit, type GitCheck } from "../system/git";
 import { authVersion, currentAuth, logout, onAuthChange, ensureAuth } from "../github/auth";
@@ -129,7 +130,7 @@ function GitHubPage() {
       <div className="set-group">github.com</div>
       <div className="set-row">
         <span className="set-label">Signed in:</span>
-        <span className="set-value">{a ? (a.source === "git" ? "with Git Credential Manager (the same sign-in git uses)" : "with a personal access token") : "no (anonymous access: public repositories, 60 requests/hour)"}</span>
+        <span className="set-value">{a ? (a.source === "git" ? `with ${GIT_SIGN_IN} (the same sign-in git uses)` : "with a personal access token") : "no (anonymous access: public repositories, 60 requests/hour)"}</span>
       </div>
       <div className="set-hint">
         GitViewer first uses the GitHub sign-in that git already has, so nothing needs to be set up if <code>git push</code> to GitHub works on this computer. A token entered here takes precedence.

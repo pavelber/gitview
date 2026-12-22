@@ -1,4 +1,5 @@
 // "Compare with <branch>" view and "Show Diff with Working Tree" (JetBrains Git branch comparison).
+import { isKey, withKeys } from "../system/keys";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { repo } from "../store";
 import { WORKING } from "../git/repo";
@@ -185,7 +186,7 @@ function WorkingTreeDiff({ refName }: { refName: string }) {
         <button className="tbtn" title="Refresh" onClick={load}><Icon name="refresh" /></button>
         <button
           className="tbtn"
-          title="Show Diff (Ctrl+D)"
+          title={withKeys("Show Diff (Ctrl+D)")}
           disabled={!selected.length}
           onClick={() => {
             const f = (files ?? []).find((x) => selected.includes(x.path));
@@ -219,7 +220,7 @@ function WorkingTreeDiff({ refName }: { refName: string }) {
           if (ch) openAt(ch.path);
         }}
         onKeyDown={(e) => {
-          if (e.ctrlKey && e.key.toLowerCase() === "d") {
+          if (isKey(e, "Ctrl+D")) {
             const f = (files ?? []).find((x) => selected.includes(x.path));
             if (f) openAt(f.path);
             e.preventDefault();

@@ -72,10 +72,18 @@ export async function openRepository(path: string) {
 
 let lastRefsSig = "";
 let refreshing: Promise<void> | null = null;
+let queued: Promise<void> | null = null;
 
 /** Refresh status, branches, stashes. Bumps refsVersion if any ref changed. */
 export function refreshAll(): Promise<void> {
-  if (refreshing) return refreshing;
+  if (refreshing) {
+    // The running refresh may have read the state from before the caller's change: do one more.
+    queued ??= refreshing.then(() => {
+      queued = null;
+      return refreshAll();
+    });
+    return queued;
+  }
   const r = state.repo;
   if (!r) return Promise.resolve();
   refreshing = (async () => {
@@ -109,7 +117,7 @@ let pollTimer = 0;
 export function startPolling() {
   window.addEventListener("focus", () => refreshAll());
   pollTimer = window.setInterval(() => {
-    if (document.visibilityState === "visible" && state.tasks.length === 0) refreshAll();
+    if (document.visibilityState === "visible" && state.tasks.length === 0 && !refreshing) refreshAll();
   }, 4000);
   return () => window.clearInterval(pollTimer);
 }
@@ -138,6 +146,5 @@ export async function runTask<T>(title: string, fn: () => Promise<T>, opts: { re
 }
 
 export const currentBranch = () => state.status?.branch ?? null;
-export const localBranches = () => state.branches.filter((b) => b.type === "local");
 export const remoteBranches = () => state.branches.filter((b) => b.type === "remote");
 export const tags = () => state.branches.filter((b) => b.type === "tag");

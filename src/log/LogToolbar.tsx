@@ -1,4 +1,5 @@
 // Log toolbar: text search, filter chips (Branch/User/Date/Paths), refresh, cherry-pick, view options, go to.
+import { withKeys } from "../system/keys";
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { showDialog, showMenu, showPopup, type MenuItem } from "../ui/overlays";
@@ -163,7 +164,7 @@ export function LogToolbar({ filter, setFilter, settings, update, onRefresh, che
         </button>
       )}
       <span style={{ flex: 1 }} />
-      <button className="tbtn" title="Refresh (Ctrl+F5)" onClick={onRefresh}>
+      <button className="tbtn" title={withKeys("Refresh (Ctrl+F5)")} onClick={onRefresh}>
         <Icon name="refresh" />
       </button>
       <button className="tbtn" title="Cherry-Pick" disabled={!cherryEnabled} onClick={onCherry}>
@@ -172,7 +173,7 @@ export function LogToolbar({ filter, setFilter, settings, update, onRefresh, che
       <button className="tbtn" title="View Options" onClick={eye}>
         <Icon name="show" />
       </button>
-      <button className="tbtn" title="Go To Hash/Branch/Tag (Ctrl+F)" onClick={onGoTo}>
+      <button className="tbtn" title={withKeys("Go To Hash/Branch/Tag (Ctrl+F)")} onClick={onGoTo}>
         <Icon name="search" />
       </button>
     </div>

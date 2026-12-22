@@ -1,4 +1,5 @@
 // Virtualized commit table with graph, ref labels and optional columns.
+import { isMod, isContextClick } from "../system/keys";
 import React, { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { Commit, Ref } from "../git/types";
 import { graphColor, type GraphRow } from "../git/graph";
@@ -36,7 +37,7 @@ interface Props {
 }
 
 const COL_AUTHOR = 150;
-const COL_DATE = 140;
+const COL_DATE = 165;
 const COL_HASH = 72;
 
 export function CommitTable(p: Props) {
@@ -87,7 +88,7 @@ export function CommitTable(p: Props) {
 
   const onRowDown = (e: React.MouseEvent, idx: number) => {
     const h = commits[idx].hash;
-    if (e.button === 2) {
+    if (e.button === 2 || isContextClick(e)) {
       if (!selSet.has(h)) {
         p.onSelect([h], h);
         anchor.current = h;
@@ -95,7 +96,7 @@ export function CommitTable(p: Props) {
       return;
     }
     if (e.button !== 0) return;
-    if (e.ctrlKey || e.metaKey) {
+    if (isMod(e)) {
       p.onSelect(selSet.has(h) ? p.selection.filter((x) => x !== h) : [...p.selection, h], h);
       anchor.current = h;
     } else if (e.shiftKey && anchor.current && p.hashIndex.has(anchor.current)) {
@@ -141,16 +142,16 @@ export function CommitTable(p: Props) {
         go(commits.length - 1);
         break;
       case "ArrowLeft":
-        if (e.ctrlKey || e.shiftKey) return;
+        if (isMod(e) || e.shiftKey) return;
         p.onGoChild();
         break;
       case "ArrowRight":
-        if (e.ctrlKey || e.shiftKey) return;
+        if (isMod(e) || e.shiftKey) return;
         p.onGoParent();
         break;
       case "a":
       case "A":
-        if (!e.ctrlKey) return;
+        if (!isMod(e)) return;
         p.onSelect(commits.map((c) => c.hash), commits[0]?.hash ?? "");
         break;
       default:
@@ -170,7 +171,7 @@ export function CommitTable(p: Props) {
     <div className="log-table">
       <div className="log-thead" style={{ paddingRight: sbw }}>
         <div className="log-cell grow">Subject</div>
-        {settings.colAuthor && <div className="log-cell" style={{ width: COL_AUTHOR }}>Author</div>}
+        {settings.colAuthor && <div className="log-cell author" style={{ width: COL_AUTHOR }}>Author</div>}
         {settings.colDate && <div className="log-cell" style={{ width: COL_DATE }}>Date</div>}
         {settings.colHash && <div className="log-cell" style={{ width: COL_HASH }}>Hash</div>}
       </div>
@@ -249,7 +250,7 @@ const Row = memo(function Row({ c, top, idx, selected, graphRow, gw, dim, bold, 
         {!settings.refsLeft && refs}
       </div>
       {settings.colAuthor && (
-        <div className="log-cell" style={{ width: COL_AUTHOR }} title={`${c.author} <${c.email}>`}>
+        <div className="log-cell author" style={{ width: COL_AUTHOR }} title={`${c.author} <${c.email}>`}>
           {c.author}
         </div>
       )}

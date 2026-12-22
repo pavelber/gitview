@@ -1,5 +1,5 @@
 // "Show Repository at Revision": read-only file tree of a commit.
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { repo } from "../store";
 import { WORKING } from "../git/repo";
 import { openCustomTab, openDiff, openFileRevision } from "../workbench";

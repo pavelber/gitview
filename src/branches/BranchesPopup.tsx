@@ -1,5 +1,6 @@
 // JetBrains "Branches" popup (VCS widget / Ctrl+Shift+`): search field, top actions,
 // Recent / Local / Remote / Tags sections, and a per-branch submenu.
+import { keyLabel } from "../system/keys";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { showPopup, showMenu, type MenuItem } from "../ui/overlays";
 import { Icon } from "../ui/Icon";
@@ -252,7 +253,7 @@ function BranchesPopup({ close, height }: { close: () => void; height: number })
               <div key={i} data-i={i} className={"brow" + (cur === i ? " hl" : "")} onMouseMove={() => cur !== i && setHl(i)} onClick={() => activate(i)}>
                 <span className="bicon">{r.icon && <Icon name={r.icon} />}</span>
                 <span className="grow ellipsis">{r.text}</span>
-                {r.shortcut && <span className="dim">{r.shortcut}</span>}
+                {r.shortcut && <span className="dim">{keyLabel(r.shortcut)}</span>}
               </div>
             );
           const b = r.b;

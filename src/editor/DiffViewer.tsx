@@ -1,14 +1,15 @@
 // JetBrains-style diff viewer tab (Monaco diff editor).
 // Toolbar: prev/next difference (Shift+F7/F7), prev/next file (Alt+Shift+Left/Right), viewer mode,
 // whitespace mode, collapse unchanged, jump to source (F4).
+import { isKey, withKeys } from "../system/keys";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { monaco, languageFor, EDITOR_OPTIONS } from "./monaco";
 import { repo } from "../store";
 import { WORKING } from "../git/repo";
-import { backend } from "../backend";
 import { openFile, updateDiffIndex, type DiffRequest } from "../workbench";
-import { showMenu } from "../ui/overlays";
+import { notify, showMenu } from "../ui/overlays";
+import { onFlush, saveText, splitBom } from "./saving";
 import { Icon } from "../ui/Icon";
 import { getAnnotations, subscribeAnnotations, annotationsVersion } from "../pr/annotations";
 import { ThreadView } from "../pr/ThreadView";
@@ -81,6 +82,7 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
   useEffect(() => {
     let cancelled = false;
     const saveSubs: monaco.IDisposable[] = [];
+    let flush = () => {};
     (async () => {
       setInfo({ changes: 0 });
       try {
@@ -101,17 +103,43 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
         old?.original.dispose();
         old?.modified.dispose();
         setModelSeqState(id);
-        const editable = req.right.rev === WORKING;
+        const editable = req.right.rev === WORKING && r.exists && (r as { utf8?: boolean }).utf8 !== false;
         edRef.current.getModifiedEditor().updateOptions({ readOnly: !editable });
         if (editable) {
           // JetBrains lets you edit the local side of a diff; save shortly after typing stops.
+          const path = req.right.path;
+          const known = { diskText: r.content };
+          const [bom] = splitBom(r.content);
           let t = 0;
+          let edited = false;
+          let loading = false;
+          // Runs on a pause, before other actions (saveAll), and before the text model goes away.
+          const save = () => {
+            window.clearTimeout(t);
+            if (!edited) return;
+            edited = false;
+            const text = bom + modified.getValue();
+            saveText(path, () => text, known)
+              .then((res) => {
+                if (typeof res === "object" && !modified.isDisposed()) {
+                  loading = true;
+                  modified.setValue(splitBom(res.disk)[1]);
+                  loading = false;
+                } else if (res === "cancelled") edited = true;
+              })
+              .catch((e) => notify({ type: "error", title: "Cannot save " + path, message: String(e?.message || e) }));
+          };
           saveSubs.push(
             modified.onDidChangeContent(() => {
+              if (loading) return;
+              edited = true;
               window.clearTimeout(t);
-              t = window.setTimeout(() => backend.writeTextFile(repo().abs(req.right.path), modified.getValue()), 400);
+              t = window.setTimeout(save, 400);
             }),
+            modified.onWillDispose(save),
+            { dispose: onFlush(save) },
           );
+          flush = save;
         }
         // jump to first change once computed
         const once = edRef.current.onDidUpdateDiff(() => {
@@ -126,6 +154,7 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
     })();
     return () => {
       cancelled = true;
+      flush();
       saveSubs.forEach((s) => s.dispose());
     };
   }, [req.left.rev, req.left.path, req.right.rev, req.right.path]);
@@ -247,9 +276,9 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "F7") goDiff(e.shiftKey ? -1 : 1);
-    else if (e.altKey && e.shiftKey && e.key === "ArrowLeft") goFile(-1);
-    else if (e.altKey && e.shiftKey && e.key === "ArrowRight") goFile(1);
-    else if (e.key === "F4" && !req.load) jumpToSource();
+    else if (isKey(e, "Alt+Shift+Left")) goFile(-1);
+    else if (isKey(e, "Alt+Shift+Right")) goFile(1);
+    else if (isKey(e, "F4") && !req.load) jumpToSource();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -259,13 +288,13 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
   return (
     <div className="col grow" style={{ height: "100%" }} onKeyDownCapture={onKey}>
       <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)", height: 34, display: hideToolbar ? "none" : undefined }}>
-        <button className="tbtn" title="Previous Difference (Shift+F7)" onClick={() => goDiff(-1)}><Icon name="previousOccurence" /><span style={{ display: "none" }}>↑</span></button>
-        <button className="tbtn" title="Next Difference (F7)" onClick={() => goDiff(1)}><Icon name="nextOccurence" /></button>
+        <button className="tbtn" title={withKeys("Previous Difference (Shift+F7)")} onClick={() => goDiff(-1)}><Icon name="previousOccurence" /><span style={{ display: "none" }}>↑</span></button>
+        <button className="tbtn" title={withKeys("Next Difference (F7)")} onClick={() => goDiff(1)}><Icon name="nextOccurence" /></button>
         <span className="tsep" />
-        <button className="tbtn" title="Compare Previous File (Alt+Shift+Left)" disabled={index === 0} onClick={() => goFile(-1)}><Icon name="back" /></button>
-        <button className="tbtn" title="Compare Next File (Alt+Shift+Right)" disabled={index >= chain.length - 1} onClick={() => goFile(1)}><Icon name="forward" /></button>
+        <button className="tbtn" title={withKeys("Compare Previous File (Alt+Shift+Left)")} disabled={index === 0} onClick={() => goFile(-1)}><Icon name="back" /></button>
+        <button className="tbtn" title={withKeys("Compare Next File (Alt+Shift+Right)")} disabled={index >= chain.length - 1} onClick={() => goFile(1)}><Icon name="forward" /></button>
         {chain.length > 1 && <span className="dim" style={{ padding: "0 4px" }}>{index + 1}/{chain.length}</span>}
-        <button className="tbtn" title="Jump to Source (F4)" disabled={!!req.load} onClick={jumpToSource}><Icon name="editSource" /></button>
+        <button className="tbtn" title={withKeys("Jump to Source (F4)")} disabled={!!req.load} onClick={jumpToSource}><Icon name="editSource" /></button>
         <span className="tsep" />
         <button
           className="tbtn"

@@ -4,6 +4,8 @@
 //! provides process execution (git) and a few filesystem primitives, so the UI
 //! can be developed and tested in a plain browser against an equivalent dev server.
 
+mod mac_menu;
+
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -14,6 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 #[cfg(windows)]
@@ -59,6 +63,8 @@ fn run_proc(
     }
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    cmd.process_group(0); // a group of its own, to be killed with all its children
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return fail_result(format!("Failed to start {program}: {e}")),
@@ -134,6 +140,15 @@ fn run_proc(
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
+            #[cfg(unix)]
+            {
+                let _ = Command::new("/bin/kill")
+                    .args(["-KILL", &format!("-{}", child.id())])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
                     .status();
             }
             let _ = child.kill();
@@ -234,6 +249,8 @@ pub struct FileContent {
     binary: bool,
     size: u64,
     exists: bool,
+    /// false: some bytes are not UTF-8 and were replaced, so `content` must not be written back
+    utf8: bool,
 }
 
 const MAX_TEXT: u64 = 20 * 1024 * 1024;
@@ -243,19 +260,22 @@ async fn read_text_file(path: String) -> Result<FileContent, String> {
     let p = PathBuf::from(&path);
     let meta = match std::fs::metadata(&p) {
         Ok(m) => m,
-        Err(_) => return Ok(FileContent { content: String::new(), binary: false, size: 0, exists: false }),
+        Err(_) => return Ok(FileContent { content: String::new(), binary: false, size: 0, exists: false, utf8: true }),
     };
     if meta.len() > MAX_TEXT {
-        return Ok(FileContent { content: String::new(), binary: true, size: meta.len(), exists: true });
+        return Ok(FileContent { content: String::new(), binary: true, size: meta.len(), exists: true, utf8: true });
     }
     let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
     let binary = bytes.iter().take(8000).any(|b| *b == 0);
-    Ok(FileContent {
-        content: if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() },
-        binary,
-        size: meta.len(),
-        exists: true,
-    })
+    let (content, utf8) = if binary {
+        (String::new(), true)
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(s) => (s, true),
+            Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), false),
+        }
+    };
+    Ok(FileContent { content, binary, size: meta.len(), exists: true, utf8 })
 }
 
 #[tauri::command]
@@ -372,10 +392,14 @@ fn open_project_window_impl(app: &AppHandle, path: &str) -> Result<String, Strin
     }
     let label = format!("project-{}", WINDOW_SEQ.fetch_add(1, Ordering::SeqCst));
     let url = WebviewUrl::App(format!("index.html?repo={}", encode_query(path)).into());
-    let w = WebviewWindowBuilder::new(app, &label, url)
+    let mut b = WebviewWindowBuilder::new(app, &label, url)
         .title("GitViewer")
         .inner_size(1400.0, 900.0)
-        .min_inner_size(800.0, 500.0)
+        .min_inner_size(800.0, 500.0);
+    if cfg!(target_os = "macos") {
+        b = b.theme(Some(tauri::Theme::Dark)); // as the first window in tauri.macos.conf.json
+    }
+    let w = b
         .build()
         .map_err(|e| e.to_string())?;
     focus(&w);
@@ -402,7 +426,6 @@ fn register_window_repo(window: WebviewWindow, state: State<OpenProjects>, path:
     };
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// macOS/Linux apps started from the Dock or Finder get a minimal PATH (/usr/bin:/bin:...), not the
 /// one the user's shell sets up, so git from Homebrew or agents in ~/.local/bin would not be found
 /// and scripts with `#!/usr/bin/env node` would fail. Take PATH from the user's login shell once,
@@ -418,25 +441,30 @@ fn adopt_login_shell_path() {
         .stderr(Stdio::null())
         .spawn()
     {
-        let start = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    let _ = child.kill();
-                    break;
+        // Read in a thread: the shell's profile may start something that keeps the pipe open
+        // forever. The answer is complete once the closing marker has arrived.
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        if let Some(mut pipe) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while let Ok(n) = pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    out.extend_from_slice(&chunk[..n]);
+                    if let Some(path) = String::from_utf8_lossy(&out).split("__GV_PATH__").nth(1).filter(|_| {
+                        String::from_utf8_lossy(&out).matches("__GV_PATH__").count() >= 2
+                    }) {
+                        let _ = tx.send(path.to_string());
+                        break;
+                    }
                 }
-            }
+            });
         }
-        let mut out = String::new();
-        if let Some(mut so) = child.stdout.take() {
-            let _ = so.read_to_string(&mut out);
-        }
+        from_shell = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
+        let _ = child.kill();
         let _ = child.wait();
-        if let Some(rest) = out.split("__GV_PATH__").nth(1) {
-            from_shell = rest.to_string();
-        }
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut dirs: Vec<String> = Vec::new();
@@ -466,10 +494,15 @@ fn adopt_login_shell_path() {
     unsafe { std::env::set_var("PATH", dirs.join(":")) };
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(not(windows))]
     adopt_login_shell_path();
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if cfg!(target_os = "macos") {
+        builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::on_event);
+    }
+    builder
         // Second launch (`gitviewer C:\repo`) opens a window in the running instance instead.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             match argv.get(1).filter(|a| !a.starts_with('-')) {

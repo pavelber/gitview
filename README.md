@@ -38,7 +38,7 @@ Stack: **Tauri 2** (thin Rust layer) + **React/TypeScript** + **Monaco** editor 
 
   GitViewer finds the agent itself (on macOS it also reads `PATH` from your login shell, so tools from Homebrew, npm or `~/.local/bin` are found when it is started from the Dock). To pick one, set its path, model, time limit, a custom command, or the explanation language: **File › Settings… (`Ctrl+Alt+S`) › Tools › AI Explanations**. If no agent is ready, the Explain screen lists each agent with the exact problem and the commands that fix it.
 
-Tested on Windows: Claude Code 2.1 and Grok Build 2.0. The Codex CLI adapter follows its documentation but has not been run yet. **The macOS build is new and has not been tested on a Mac yet** — please report problems in Issues.
+Tested on Windows: Claude Code 2.1 and Grok Build 2.0. The Codex CLI adapter follows its documentation but has not been run yet.
 
 ## Install
 
@@ -51,6 +51,23 @@ Download from [Releases](https://github.com/pavelber/gitview/releases/latest):
   ```
 
 Open a repository with *Open…* or start it with a path: `GitViewer.exe C:\path\to\repo`.
+
+## Shortcuts
+
+The JetBrains keymap of each system; menus and tooltips show the right keys.
+
+| | Windows | macOS |
+|---|---|---|
+| Commit / Push / Update Project | `Ctrl+K` / `Ctrl+Shift+K` / `Ctrl+T` | `⌘K` / `⇧⌘K` / `⌘T` |
+| Project / Commit / Git window | `Alt+1` / `Alt+0` / `Alt+9` | `⌘1` / `⌘0` / `⌘9` |
+| Branches / New Branch | ``Ctrl+Shift+` `` / `Ctrl+Alt+N` | ``⌃⇧` `` / `⌥⌘N` |
+| VCS Operations | ``Alt+` `` | `⌃V` |
+| Show Diff / Jump to Source | `Ctrl+D` / `F4` | `⌘D` / `⌘↓` |
+| Next / previous file in a diff | `Alt+Shift+→` / `Alt+Shift+←` | `⇧⌘]` / `⇧⌘[` |
+| Rollback | `Ctrl+Alt+Z` | `⌥⌘Z` |
+| Close tab / Settings | `Ctrl+F4` / `Ctrl+Alt+S` | `⌘W` / `⌘,` |
+
+To see the macOS keys and layout on another system: `npm run dev`, then open `http://localhost:1420/?mac`.
 
 ## Build from source
 
@@ -67,7 +84,7 @@ Installer and executable:
 npm run tauri build
 ```
 
-Output: `src-tauri\target\release\gitviewer.exe` and the installer in `src-tauri\target\release\bundle\nsis\` (on macOS: `npm run tauri build -- --bundles app,dmg`, output in `src-tauri/target/release/bundle/dmg/`).
+Output: `src-tauri\target\release\gitviewer.exe` and the installer in `src-tauri\target\release\bundle\nsis\` (on macOS: `npm run tauri build`, output in `src-tauri/target/release/bundle/dmg/`).
 
 ### Releases
 
@@ -85,6 +102,12 @@ UI-only development in a browser (uses a dev bridge in `vite.config.ts` instead 
 
 ```powershell
 npm run dev
+```
+
+Tests of the git layer (they need `git`; everything happens in temporary repositories):
+
+```powershell
+npm test
 ```
 
 ## Data on disk

@@ -45,6 +45,7 @@
   --gutter-modified: #4a6e96;
   --gutter-deleted: #7d8089;
 
+  color-scheme: dark; /* native controls stay dark when the system theme is light */
   --row-h: 24px;
   --font-ui: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", Consolas, monospace;
@@ -150,6 +151,7 @@ input, textarea, select, button { font-family: inherit; font-size: 13px; color: 
 .toolbar.vertical .tsep { width: 18px; height: 1px; margin: 4px 0; }
 
 .filter-chip {
+  background: none; border: none; cursor: default;
   height: 24px; padding: 0 6px 0 8px; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px;
   color: var(--text-2); white-space: nowrap;
 }
@@ -218,6 +220,7 @@ input, textarea, select, button { font-family: inherit; font-size: 13px; color: 
 .etab:hover .close, .etab.active .close { visibility: visible; }
 .etab .close:hover { background: var(--hover); color: var(--text); }
 .etab .modified-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--text-2); }
+.editor-note { flex: none; padding: 5px 12px; background: var(--panel); color: var(--warning); border-bottom: 1px solid var(--border-2); }
 .editor-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .welcome { flex: 1; display: grid; place-items: center; color: var(--text-dim); }
 .welcome table td { padding: 4px 10px; }
@@ -255,6 +258,9 @@ input, textarea, select, button { font-family: inherit; font-size: 13px; color: 
 .dialog .dtitle { height: 40px; display: flex; align-items: center; padding: 0 16px; font-weight: 600; flex: none; cursor: default; }
 .dialog .dbody { padding: 4px 16px 12px; overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .dialog .dfooter { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; flex: none; align-items: center; }
+/* macOS: the default button is the rightmost one */
+.mac .dialog .dfooter { flex-direction: row-reverse; justify-content: flex-start; }
+.mac .dialog .dfooter .left { order: 1; }
 .dialog .dfooter .left { margin-right: auto; display: flex; gap: 8px; align-items: center; }
 .dialog label.field { display: flex; flex-direction: column; gap: 4px; }
 .dialog .frow { display: flex; align-items: center; gap: 8px; }
@@ -340,12 +346,15 @@ textarea.input { height: auto; padding: 6px 8px; resize: none; line-height: 1.4;
 .log-dim { color: var(--text-dim); }
 .mono { font-family: var(--font-mono); }
 
-.log-table { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.log-table { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; container-type: inline-size; }
+/* a narrow log gives the room to the subject */
+@container (max-width: 620px) { .log-cell.author { width: 90px !important; } }
+@container (max-width: 460px) { .log-cell.author { display: none !important; } }
 .log-thead { display: flex; height: 24px; flex: none; background: var(--panel); border-bottom: 1px solid var(--border-2); color: var(--text-2); }
 .log-thead .log-cell { padding: 0 8px; display: flex; align-items: center; border-left: 1px solid var(--border-2); }
 .log-thead .log-cell.grow { border-left: none; }
 .log-scroll { flex: 1; overflow: auto; outline: none; position: relative; min-height: 0; background: var(--bg); }
-.log-row { position: absolute; left: 0; right: 0; height: 26px; display: flex; align-items: center; white-space: nowrap; min-width: max-content; }
+.log-row { position: absolute; left: 0; right: 0; height: 26px; display: flex; align-items: center; white-space: nowrap; }
 .log-row:hover { background: #2a2c2f; }
 .log-row.sel { background: var(--sel-inactive); }
 .log-scroll:focus .log-row.sel { background: var(--sel); }
@@ -358,8 +367,8 @@ textarea.input { height: auto; padding: 6px 8px; resize: none; line-height: 1.4;
 .log-row .log-cell:not(.subject) { color: var(--text-2); }
 .log-row.dim .log-cell:not(.subject) { color: var(--text-dim); }
 .log-graph { flex: none; display: block; }
-.log-subject { overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
-.log-refs { display: inline-flex; gap: 4px; flex: none; margin-left: 4px; }
+.log-subject { overflow: hidden; text-overflow: ellipsis; flex: 1 1000 auto; min-width: 90px; } /* gives way before the labels do */
+.log-refs { display: inline-flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; margin-left: 4px; }
 .ref-label {
   display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 12px;
   border: 1px solid currentColor; color: var(--ref-local); background: color-mix(in srgb, currentColor 16%, transparent);
@@ -440,11 +449,11 @@ textarea.input { height: auto; padding: 6px 8px; resize: none; line-height: 1.4;
 .mt-btn { width: 19px; height: 18px; padding: 0; line-height: 16px; border: 1px solid var(--border-2); background: var(--panel); border-radius: 3px; font-size: 12px; cursor: pointer; }
 .mt-btn:hover:not(:disabled) { background: var(--hover); }
 .mt-btn:disabled { opacity: 0.3; cursor: default; }
-.mt-footer { border-top: 1px solid var(--border-2); background: var(--panel); }
-.mt-conflict { background: #5c3b3b; }
-.mt-ins { background: #294436; }
-.mt-del { background: #484a4a; }
-.mt-mod { background: #385570; }
+.mt-footer { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex: none; border-top: 1px solid var(--border-2); background: var(--panel); }
+.mt-conflict { background: var(--diff-conflict); }
+.mt-ins { background: var(--diff-inserted); }
+.mt-del { background: var(--diff-deleted); }
+.mt-mod { background: var(--diff-modified); }
 .mt-resolved { background: rgba(56, 85, 112, 0.28); }
 .mt-empty-top { border-top: 2px solid #7a5a5a; }
 .mt-empty-bottom { border-bottom: 2px solid #7a5a5a; }

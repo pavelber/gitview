@@ -1,7 +1,8 @@
 // Pull Requests tool window (like the JetBrains GitHub plugin): a list of PRs with quick
 // filters and search; selecting one shows its details, files and commits in the same window
 // and opens the Overview tab in the editor. Everything comes from the GitHub API.
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { GIT_SIGN_IN } from "../github/auth";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useApp } from "../store";
 import { type GhRepo, type PrQuery, type PrSummary, GhAuthError, detectGithubRepo, parseRepoInput, searchPulls, onAuthChange, authVersion, currentAuth, authKnown, ensureAuth, logout, getCommitFiles } from "../github/api";
 import { PrIcon, StateBadge, LabelChip, LoginPanel, usePr, reloadPr, tokenDialog, gitLogin } from "./common";
@@ -87,9 +88,9 @@ export function PullRequestsWindow() {
               const r = e.currentTarget.getBoundingClientRect();
               const a = currentAuth(gh.host);
               showMenu(r.left, r.bottom + 2, [
-                { text: a ? (a.source === "git" ? "Signed in with Git Credential Manager" : "Signed in with a token") : "Not signed in (anonymous)", disabled: true },
+                { text: a ? (a.source === "git" ? `Signed in with ${GIT_SIGN_IN}` : "Signed in with a token") : "Not signed in (anonymous)", disabled: true },
                 "-",
-                { text: "Log In with Git Credential Manager…", action: () => gitLogin(gh) },
+                { text: `Log In with ${GIT_SIGN_IN}…`, action: () => gitLogin(gh) },
                 { text: a?.source === "manual" ? "Change Token…" : "Log In with Token…", action: () => tokenDialog(gh) },
                 { text: "Log Out", disabled: !a, action: () => logout(gh.host) },
                 "-",

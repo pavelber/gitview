@@ -1,4 +1,5 @@
 // Generic virtualized tree with multi-selection, keyboard navigation and optional checkboxes.
+import { isMod, isContextClick } from "../system/keys";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 
@@ -126,8 +127,9 @@ export function Tree<T>(props: TreeProps<T>) {
   };
 
   const onRowClick = (e: React.MouseEvent, idx: number) => {
+    if (isContextClick(e)) return;
     const id = flat[idx].node.id;
-    if (e.ctrlKey || e.metaKey) {
+    if (isMod(e)) {
       setSel(selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id]);
       anchor.current = id;
     } else if (e.shiftKey && anchor.current) {
@@ -203,7 +205,7 @@ export function Tree<T>(props: TreeProps<T>) {
         if (props.checked && cur >= 0) toggleCheck(flat[cur].node);
         break;
       case "a":
-        if (e.ctrlKey) {
+        if (isMod(e)) {
           setSel(flat.map((f) => f.node.id));
           break;
         }

@@ -28,11 +28,11 @@ jobs:
           - name: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
-            args: "--target aarch64-apple-darwin --bundles app,dmg"
+            args: "--target aarch64-apple-darwin --bundles dmg"
           - name: macOS Intel
             os: macos-latest
             target: x86_64-apple-darwin
-            args: "--target x86_64-apple-darwin --bundles app,dmg"
+            args: "--target x86_64-apple-darwin --bundles dmg"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,6 +53,8 @@ jobs:
           key: ${{ matrix.target }}
 
       - run: npm ci
+
+      - run: npm test
 
       - uses: tauri-apps/tauri-action@v0
         env:

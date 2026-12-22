@@ -32,6 +32,8 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
 | `src/ui/Split.tsx` | resizable split panes (`persistKey` remembers size) |
 | `src/ui/Icon.tsx` | `<Icon name="vcs/push"/>` resolves IntelliJ expui icons in `vendor/intellij-icons` (semantic aliases in `ICON_ALIASES`) |
 | `src/actions/registry.ts` | `registerMenu(id, provider)`, `buildMenu(id, ctx)`, `registerShortcut("Ctrl+K", fn)` |
+| `src/system/keys.ts` | Shortcuts per platform. Code uses Windows specs: `isKey(e, "Ctrl+D")`, `isMod(e)`, `keyLabel(spec)`, `withKeys(tooltip)`; never test `e.ctrlKey` directly. `MAC_UI` = macOS, or `?mac` in dev |
+| `src/system/macUi.ts`, `src-tauri/src/mac_menu.rs` | macOS: native menu bar (item id = shortcut spec or `registerCommand` id, run by `runCommand`), no autocorrect in inputs |
 | `src/actions/gitActions.tsx` | **the** `actions` object: every user-level Git action (dialogs + task + notifications) |
 | `src/editor/*` | `EditorArea`, `FileEditor` (gutter change markers, blame), `BlameGutter`, `DiffViewer`, `MergeTool` |
 | `src/project/ProjectView.tsx` | Project tool window |
@@ -66,3 +68,7 @@ The authoritative list of menus/actions/shortcuts is `docs/jetbrains-git-ui-spec
   `src/styles/app.css` in a section headed with your area name.
 - Don't add npm dependencies.
 - TypeScript strict; `npx tsc --noEmit` must pass for your files.
+- `npm test` (`tests/`) runs the git layer against real git in temporary repositories; add a case for every fix there.
+- Text goes to working files only through `saveText` (`src/editor/saving.ts`): it queues writes per file and asks
+  when the file changed on disk. Files with `utf8: false` must never be written back.
+- Tabs are closed for the user with `requestCloseTab`; a tab with unsaved work registers `setCloseGuard`.

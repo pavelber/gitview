@@ -3,7 +3,7 @@
 //   Route  — chapter by chapter in the order the agent proposes;
 //   Files  — file by file in your own order, each file with its own short explanation.
 // In Route and Files the diff shows the explanation notes above the code; the current one is highlighted.
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { PrData } from "../model";
 import { diffChain } from "../model";
 import { DiffViewer } from "../../editor/DiffViewer";

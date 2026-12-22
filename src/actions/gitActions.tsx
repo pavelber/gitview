@@ -10,7 +10,7 @@ import type { Branch, Commit, StatusFile } from "../git/types";
 import { getState, repo, refreshAll, runTask } from "../store";
 import { openProject } from "../project/openProject";
 import { showMenu, notify, messageDialog, confirmDialog, inputDialog, type MenuItem } from "../ui/overlays";
-import { registerMenu, registerShortcut } from "./registry";
+import { registerCommand, registerMenu, registerShortcut } from "./registry";
 import { emit, openDiff, openFile, openFileRevision, setLeft, showGitTab, wbState, type DiffRequest } from "../workbench";
 import { saveAll } from "../editor/FileEditor";
 import { formatDate, plural, shortHash } from "../util/format";
@@ -179,7 +179,7 @@ async function checkoutBranch(b: Branch): Promise<boolean> {
 }
 
 function checkoutDetached(rev: string, title?: string): Promise<boolean> {
-  return checkoutFlow(rev, (force) => repo().run(["checkout", ...(force ? ["--force"] : []), "--detach", rev]), title ?? `Checked out ${shortHash(rev)} (detached HEAD)`);
+  return checkoutFlow(rev, (force) => repo().run(["checkout", ...(force ? ["--force"] : []), "--detach", rev, "--"]), title ?? `Checked out ${shortHash(rev)} (detached HEAD)`);
 }
 
 async function checkout(b: Branch): Promise<void> {
@@ -332,15 +332,21 @@ async function pushEntry(e: PushEntry, force: boolean, tags: boolean, attempt: n
     return;
   }
   const text = out(res);
+  // Merge and Rebase work on the checked out branch only.
+  const isCurrent = e.branch === curBranch();
   if (!force && attempt < 2 && /rejected|non-fast-forward|fetch first|failed to push some refs/i.test(text) && !/Permission|authentication|denied|Could not read/i.test(text)) {
     const choice = await messageDialog(
       "Push Rejected",
-      `Push of branch ${e.branch} to ${e.remote}/${e.target} was rejected because the remote contains work that you do not have locally.\nMerge or rebase your changes with the remote branch and push again.`,
+      `Push of branch ${e.branch} to ${e.remote}/${e.target} was rejected because the remote contains work that you do not have locally.\n${isCurrent ? "Merge or rebase your changes with the remote branch and push again." : `To merge or rebase, check out ${e.branch} first.`}`,
       [
-        { key: "merge", text: "Merge", primary: true },
-        { key: "rebase", text: "Rebase" },
+        ...(isCurrent
+          ? [
+              { key: "merge", text: "Merge", primary: true },
+              { key: "rebase", text: "Rebase" },
+            ]
+          : []),
         { key: "force", text: "Force Push" },
-        { key: "cancel", text: "Cancel" },
+        { key: "cancel", text: "Cancel", primary: !isCurrent },
       ],
       { icon: "warning", width: 560 },
     );
@@ -669,6 +675,11 @@ async function editCommitMessage(hash: string): Promise<void> {
 
 async function autosquash(hash: string, kind: "fixup" | "squash"): Promise<void> {
   const d = await repo().commitDetails(hash);
+  if (await repo().hasMergesSince(d.parents[0] ?? null)) {
+    const name = kind === "fixup" ? "Fixup" : "Squash Into";
+    await messageDialog(name, "There are merge commits after the selected commit; the rebase would remove them from the history.", undefined, { icon: "warning" });
+    return;
+  }
   const env = { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" };
   const made = await runTask(kind === "fixup" ? "Creating fixup commit" : "Creating squash commit", async () => {
     await repo().run(["commit", "--no-edit", `--${kind}=${hash}`], { env });
@@ -834,6 +845,11 @@ async function getFromRevision(paths: string[], rev: string): Promise<void> {
   }
 }
 
+async function showCurrentRevision(path: string): Promise<void> {
+  const head = await repo().revParse("HEAD"); // the commit, not the moving name
+  if (head) openFileRevision(path, head);
+}
+
 async function annotate(path: string): Promise<void> {
   openFile(path);
   setTimeout(() => emit("editor:annotate", { path }), 150);
@@ -849,6 +865,7 @@ async function addToGitignore(paths: string[]): Promise<void> {
   if (!hasRepo()) return;
   const file = repo().abs(".gitignore");
   const cur = await backend.readTextFile(file);
+  if (!cur.utf8) return void notify({ type: "error", title: "Cannot change .gitignore", message: "The file is not in UTF-8." });
   const existing = cur.exists ? cur.content : "";
   const lines = existing.split(/\r?\n/);
   const add = paths.filter((p) => p && !lines.includes("/" + p)).map((p) => "/" + p);
@@ -1073,7 +1090,7 @@ function contextGitItems(paths: string[], files: string[]): MenuItem[] {
   return [
     ...fileItems(paths, files),
     "-",
-    { text: "Show Current Revision", disabled: !one, action: () => openFileRevision(one!, "HEAD") },
+    { text: "Show Current Revision", disabled: !one, action: () => showCurrentRevision(one!) },
     { text: "Rollback...", icon: "rollback", shortcut: "Ctrl+Alt+Z", disabled: !paths.length, action: () => rollbackDialog(paths) },
     "-",
     { text: "Compare with Staged Version", disabled: !one, action: () => compareWithStaged(one!) },
@@ -1194,7 +1211,9 @@ export function initGitActions(): void {
   registerShortcut("Ctrl+Alt+Z", guarded(() => void rollbackDialog()));
   registerShortcut("Ctrl+Alt+N", guarded(() => void newBranchDialog()));
   registerShortcut("Alt+`", guarded(showVcsOperationsPopup));
-  for (const spec of ["Ctrl+Shift+`", "Ctrl+Shift+~"]) registerShortcut(spec, guarded(() => showBranchesPopup(centerRect())));
+  registerShortcut("Ctrl+Shift+`", guarded(() => showBranchesPopup(centerRect())));
+  registerCommand("open", () => void openFolder());
+  registerCommand("clone", () => void cloneDialog());
   registerShortcut("Ctrl+Alt+A", () => {
     const f = activeFilePath();
     if (!f || !hasRepo() || document.querySelector(".modal-backdrop")) return false;

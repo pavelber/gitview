@@ -1,4 +1,5 @@
 // JetBrains "Rebasing Commits" dialog (interactive rebase with a todo editor).
+import { isKey, isMod, withKeys } from "../system/keys";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { repo, runTask, refreshAll, getState } from "../store";
 import type { Commit, CommitDetails, FileChange } from "../git/types";
@@ -217,7 +218,7 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
 
   const click = (e: React.MouseEvent, i: number) => {
     const h = rows[i].commit.hash;
-    if (e.ctrlKey || e.metaKey) setSel(sel.includes(h) ? sel.filter((s) => s !== h) : [...sel, h]);
+    if (isMod(e)) setSel(sel.includes(h) ? sel.filter((s) => s !== h) : [...sel, h]);
     else if (e.shiftKey && anchor.current >= 0) {
       const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
       setSel(rows.slice(a, b + 1).map((r) => r.commit.hash));
@@ -231,7 +232,7 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
     else if (e.altKey && e.key === "ArrowDown") move(1);
     else if (!e.altKey && e.key === "ArrowDown" && cur < rows.length - 1) setSel([rows[cur + 1].commit.hash]);
     else if (!e.altKey && e.key === "ArrowUp" && cur > 0) setSel([rows[cur - 1].commit.hash]);
-    else if (e.key === "a" && e.ctrlKey) setSel(rows.map((r) => r.commit.hash));
+    else if (isKey(e, "Ctrl+A")) setSel(rows.map((r) => r.commit.hash));
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -279,8 +280,8 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
               </button>
             ))}
             <span className="tsep" />
-            <button className="btn small" title="Move Up (Alt+Up)" disabled={!idxs.length || idxs[0] === 0} onClick={() => move(-1)}>Move Up</button>
-            <button className="btn small" title="Move Down (Alt+Down)" disabled={!idxs.length || idxs[idxs.length - 1] === rows.length - 1} onClick={() => move(1)}>Move Down</button>
+            <button className="btn small" title={withKeys("Move Up (Alt+Up)")} disabled={!idxs.length || idxs[0] === 0} onClick={() => move(-1)}>Move Up</button>
+            <button className="btn small" title={withKeys("Move Down (Alt+Down)")} disabled={!idxs.length || idxs[idxs.length - 1] === rows.length - 1} onClick={() => move(1)}>Move Down</button>
           </div>
           <div className="rb-head">
             <span className="rb-act">Action</span>

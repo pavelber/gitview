@@ -30,6 +30,7 @@ interface Row {
   source: string;
   text: string; // "remote/target"
   hasUpstream: boolean;
+  checked: boolean; // only checked branches are pushed
 }
 
 function splitTarget(text: string, remotes: string[]): { remote: string; target: string } {
@@ -64,6 +65,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
         source: opts.upTo && n === cur ? opts.upTo : n,
         text: up ? up : `${defaultRemote}/${n}`,
         hasUpstream: !!up,
+        checked: n === (opts.branch ?? cur),
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,6 +74,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
   const [sel, setSel] = useState(0);
   const [tags, setTags] = useState(false);
   const [commits, setCommits] = useState<Record<string, Commit[] | null>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [commitSel, setCommitSel] = useState<string | null>(null);
   const [files, setFiles] = useState<FileChange[]>([]);
 
@@ -83,8 +86,15 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
     const t = window.setTimeout(async () => {
       for (const p of parsed) {
         if (!p.target) continue;
-        const list = await repo().outgoing(p.source, p.remote, p.target).catch(() => [] as Commit[]);
+        let error = "";
+        const list = await repo()
+          .outgoing(p.source, p.remote, p.target)
+          .catch((e) => {
+            error = String(e?.message || e);
+            return [] as Commit[];
+          });
         if (dead) return;
+        setErrors((x) => ({ ...x, [p.branch]: error }));
         setCommits((c) => ({ ...c, [p.branch]: list }));
       }
     }, 150);
@@ -117,7 +127,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
 
   const isNewRemote = (p: { remote: string; target: string }) => !st.branches.some((b) => b.type === "remote" && b.name === `${p.remote}/${p.target}`);
   const entries: PushEntry[] = parsed
-    .filter((p) => p.target && (commits[p.branch]?.length ?? 0) > 0)
+    .filter((p) => p.checked && p.target && (commits[p.branch]?.length ?? 0) > 0)
     .map((p) => ({
       source: p.source,
       branch: p.branch,
@@ -142,6 +152,12 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
               const n = commits[r.branch]?.length;
               return (
                 <div key={r.branch} className={"trow" + (i === sel ? " sel" : "")} style={{ height: 30, paddingLeft: 8, gap: 6 }} onMouseDown={() => setSel(i)}>
+                  <input
+                    type="checkbox"
+                    title="Push this branch"
+                    checked={r.checked}
+                    onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, checked: e.target.checked } : x)))}
+                  />
                   <Icon name="branch" />
                   <b style={{ fontWeight: 500 }}>{r.branch}</b>
                   <span className="dim">→</span>
@@ -181,7 +197,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
                 </span>
               </div>
             ))}
-            {curCommits && curCommits.length === 0 && <div className="empty-text">No commits to push</div>}
+            {curCommits && curCommits.length === 0 && <div className="empty-text">{(cur && errors[cur.branch]) || "No commits to push"}</div>}
           </div>
           <div className="col" style={{ flex: 1, borderTop: "1px solid var(--border-2)", minHeight: 0 }}>
             <Tree nodes={nodes} emptyText={commitSel ? "" : "Select a commit to see changed files"} />

@@ -1,4 +1,5 @@
 // JetBrains "Conflicts" dialog (MultipleFileMergeDialog): files merged with conflicts.
+import { isKey, isMod } from "../system/keys";
 import React, { useEffect, useRef, useState } from "react";
 import { repo, useApp, refreshAll, getState, runTask } from "../store";
 import type { StatusFile } from "../git/types";
@@ -89,7 +90,7 @@ function ConflictsBody({ close }: { close: () => void }) {
 
   const click = (e: React.MouseEvent, i: number) => {
     const p = files[i].path;
-    if (e.ctrlKey || e.metaKey) setSel(sel.includes(p) ? sel.filter((x) => x !== p) : [...sel, p]);
+    if (isMod(e)) setSel(sel.includes(p) ? sel.filter((x) => x !== p) : [...sel, p]);
     else if (e.shiftKey && anchor.current >= 0) {
       const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
       setSel(files.slice(a, b + 1).map((f) => f.path));
@@ -102,7 +103,7 @@ function ConflictsBody({ close }: { close: () => void }) {
     const cur = files.findIndex((f) => f.path === sel[sel.length - 1]);
     if (e.key === "ArrowDown" && cur < files.length - 1) setSel([files[cur + 1].path]);
     else if (e.key === "ArrowUp" && cur > 0) setSel([files[cur - 1].path]);
-    else if (e.key === "a" && e.ctrlKey) setSel(files.map((f) => f.path));
+    else if (isKey(e, "Ctrl+A")) setSel(files.map((f) => f.path));
     else if (e.key === "Enter") merge();
     else return;
     e.preventDefault();

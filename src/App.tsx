@@ -1,10 +1,11 @@
 // Main window: header (project + branch widgets, VCS actions), tool window stripes,
 // Project/Commit tool windows on the left, editor in the center, Git tool window at the bottom.
+import { withKeys, MAC_UI } from "./system/keys";
 import React, { useEffect, useRef } from "react";
 import "./styles/app.css";
 import { OverlayHost, notify } from "./ui/overlays";
 import { useApp, openRepository, startPolling, getState, refreshAll } from "./store";
-import { useWb, toggleLeft, toggleGitWindow, showGitTab, closeGitTab, openFileRevision, emit, on, type LeftTool } from "./workbench";
+import { useWb, wbState, requestCloseTab, toggleLeft, toggleGitWindow, showGitTab, closeGitTab, openFileRevision, emit, on, type LeftTool } from "./workbench";
 import { Split } from "./ui/Split";
 import { EditorArea } from "./editor/EditorArea";
 import { ProjectView } from "./project/ProjectView";
@@ -13,7 +14,7 @@ import { LogTab } from "./log/LogTab";
 import { ConsoleTab } from "./git/ConsoleTab";
 import { Icon } from "./ui/Icon";
 import { backend } from "./backend";
-import { dispatchShortcut, registerShortcut } from "./actions/registry";
+import { dispatchShortcut, registerCommand, registerShortcut } from "./actions/registry";
 import { openProject } from "./project/openProject";
 import { initGitActions, showBranchesPopup, showVcsMenu, actions } from "./actions/gitActions";
 import { PullRequestsWindow, chooseRepo } from "./pr/PullRequestsWindow";
@@ -23,6 +24,7 @@ import { checkGit, type GitCheck } from "./system/git";
 import { GitMissing } from "./system/GitMissing";
 import { openSettings } from "./settings/SettingsDialog";
 import { installDetailShortcuts } from "./pr/ai/ui";
+import { installMacUi } from "./system/macUi";
 
 export default function App() {
   const r = useApp((s) => s.repo);
@@ -51,7 +53,7 @@ export default function App() {
       if (dispatchShortcut(e)) return;
       // Suppress WebView/browser accelerators that conflict with IDE shortcuts.
       const k = e.key.toLowerCase();
-      if (e.key === "F5" || e.key === "F3" || (e.ctrlKey && ["p", "r", "u", "j", "g", "h", "o", "n", "l"].includes(k) && !isTextInput(e.target))) e.preventDefault();
+      if (e.key === "F5" || e.key === "F3" || (!MAC_UI && e.ctrlKey && ["p", "r", "u", "j", "g", "h", "o", "n", "l"].includes(k) && !isTextInput(e.target))) e.preventDefault();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("contextmenu", (e) => {
@@ -61,7 +63,14 @@ export default function App() {
     registerShortcut("Alt+0", () => toggleLeft("commit"));
     registerShortcut("Alt+9", () => toggleGitWindow());
     registerShortcut("Ctrl+Alt+S", () => void openSettings());
+    registerShortcut("Ctrl+F4", () => {
+      const id = wbState().active;
+      if (!id || document.querySelector(".modal-backdrop")) return false;
+      void requestCloseTab(id);
+    });
+    registerCommand("pull-requests", () => toggleLeft("pr"));
     installDetailShortcuts();
+    if (MAC_UI) installMacUi();
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
@@ -126,7 +135,7 @@ function Header() {
         <span className="chev">▾</span>
       </div>
       {r && (
-        <div ref={branchRef} className="widget" title="Git Branches (Ctrl+Shift+`)" onClick={(e) => showBranchesPopup(e.currentTarget.getBoundingClientRect())}>
+        <div ref={branchRef} className="widget" title={withKeys("Git Branches (Ctrl+Shift+`)")} onClick={(e) => showBranchesPopup(e.currentTarget.getBoundingClientRect())}>
           <Icon name="branch" />
           <span>{status ? status.branch ?? (status.oid ? status.oid.slice(0, 8) : "No commits") : "…"}</span>
           {status && status.behind > 0 && <span style={{ color: "var(--link)" }} title={`${status.behind} incoming commits`}>↓{status.behind}</span>}
@@ -148,13 +157,13 @@ function Header() {
       <span className="spacer" />
       {r && (
         <>
-          <button className="tbtn" title="Update Project... (Ctrl+T)" onClick={() => actions.updateProject()}>
+          <button className="tbtn" title={withKeys("Update Project... (Ctrl+T)")} onClick={() => actions.updateProject()}>
             <Icon name="update" />
           </button>
-          <button className="tbtn" title="Commit... (Ctrl+K)" onClick={() => actions.commitDialog()}>
+          <button className="tbtn" title={withKeys("Commit... (Ctrl+K)")} onClick={() => actions.commitDialog()}>
             <Icon name="commit" />
           </button>
-          <button className="tbtn" title="Push... (Ctrl+Shift+K)" onClick={() => actions.pushDialog()}>
+          <button className="tbtn" title={withKeys("Push... (Ctrl+Shift+K)")} onClick={() => actions.pushDialog()}>
             <Icon name="push" />
           </button>
           <span className="tsep" />
@@ -164,7 +173,7 @@ function Header() {
           <button className="tbtn" title="Show History" disabled={!getState().repo} onClick={() => showGitTab("log")}>
             <Icon name="history" />
           </button>
-          <button className="tbtn" title="Rollback... (Ctrl+Alt+Z)" onClick={() => actions.rollbackDialog()}>
+          <button className="tbtn" title={withKeys("Rollback... (Ctrl+Alt+Z)")} onClick={() => actions.rollbackDialog()}>
             <Icon name="rollback" />
           </button>
         </>
@@ -198,17 +207,17 @@ function Stripe({ left, bottom }: { left: LeftTool; bottom: boolean }) {
   const changes = useApp((s) => s.status?.files.length ?? 0);
   return (
     <div className="stripe">
-      <div className={"sbtn" + (left === "project" ? " active" : "")} title="Project (Alt+1)" onClick={() => toggleLeft("project")}>
+      <div className={"sbtn" + (left === "project" ? " active" : "")} title={withKeys("Project (Alt+1)")} onClick={() => toggleLeft("project")}>
         <Icon name="toolwindows/project" size={20} />
       </div>
-      <div className={"sbtn" + (left === "commit" ? " active" : "")} title={`Commit (Alt+0)${changes ? ` — ${changes} changes` : ""}`} onClick={() => toggleLeft("commit")}>
+      <div className={"sbtn" + (left === "commit" ? " active" : "")} title={`${withKeys("Commit (Alt+0)")}${changes ? ` — ${changes} changes` : ""}`} onClick={() => toggleLeft("commit")}>
         <Icon name="toolwindows/commit" size={20} />
       </div>
       <div className={"sbtn" + (left === "pr" ? " active" : "")} title="Pull Requests" onClick={() => toggleLeft("pr")}>
         <PrIcon size={20} color="currentColor" />
       </div>
       <div className="fill" />
-      <div className={"sbtn" + (bottom ? " active" : "")} title="Git (Alt+9)" onClick={() => toggleGitWindow()}>
+      <div className={"sbtn" + (bottom ? " active" : "")} title={withKeys("Git (Alt+9)")} onClick={() => toggleGitWindow()}>
         <Icon name="toolwindows/vcs" size={20} />
       </div>
     </div>
@@ -240,7 +249,7 @@ function GitToolWindow() {
           </div>
         ))}
         <span className="grow" />
-        <button className="tbtn" title="Hide (Shift+Esc)" onClick={() => toggleGitWindow()}>
+        <button className="tbtn" title={withKeys("Hide (Shift+Esc)")} onClick={() => toggleGitWindow()}>
           —
         </button>
       </div>

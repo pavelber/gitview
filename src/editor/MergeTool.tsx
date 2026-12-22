@@ -1,11 +1,13 @@
 // JetBrains-style three-way merge tool: Left (ours, read-only) | Result (editable) | Right (theirs, read-only).
 // Conflict regions are computed with our own diff3 (so line ranges are known in all three files) and tracked
 // in the result editor with Monaco decorations, so manual edits keep the ranges valid.
+import { withKeys } from "../system/keys";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { monaco, languageFor, EDITOR_OPTIONS } from "./monaco";
-import { repo, refreshAll, getState } from "../store";
+import { repo, refreshAll, getState, useApp } from "../store";
 import { backend } from "../backend";
-import { closeTab } from "../workbench";
+import { closeTab, requestCloseTab, setCloseGuard } from "../workbench";
+import { splitBom } from "./saving";
 import { diffLines, splitLines, type Hunk } from "../util/diff";
 import { showMenu, messageDialog, notify } from "../ui/overlays";
 import { Icon } from "../ui/Icon";
@@ -86,6 +88,7 @@ interface Block {
 }
 
 interface MergeData {
+  bom: string;
   baseText: string;
   oursText: string;
   theirsText: string;
@@ -143,16 +146,18 @@ export async function mergeLabels(): Promise<{ left: string; right: string }> {
 async function loadData(path: string): Promise<MergeData> {
   const [v, labels] = await Promise.all([repo().conflictVersions(path), mergeLabels()]);
   const base = v.base ?? { content: "", binary: false, exists: false };
-  const binary = base.binary || v.ours.binary || v.theirs.binary;
-  const baseText = base.content,
-    oursText = v.ours.content,
-    theirsText = v.theirs.content;
+  // git's output is decoded as UTF-8: U+FFFD marks bytes that would be lost by writing the text back
+  const binary = [base, v.ours, v.theirs].some((x) => x.binary || x.content.includes("\uFFFD"));
+  const baseText = splitBom(base.content)[1];
+  const [bom, oursText] = splitBom(v.ours.content);
+  const theirsText = splitBom(v.theirs.content)[1];
   const b = splitLines(baseText),
     o = splitLines(oursText),
     t = splitLines(theirsText);
   const eol = [oursText, theirsText, baseText].some((s) => s.includes("\r\n")) ? "\r\n" : "\n";
   const finalNewline = [oursText, theirsText, baseText].find((s) => s.length > 0)?.endsWith("\n") ?? true;
   return {
+    bom,
     baseText,
     oursText,
     theirsText,
@@ -174,15 +179,22 @@ async function loadData(path: string): Promise<MergeData> {
 export function MergeTool({ path }: { path: string }) {
   const [data, setData] = useState<MergeData | null>(null);
   const [error, setError] = useState("");
+  // The tab stays open while other tabs are used, so follow what happens to the conflict meanwhile.
+  const head = useApp((s) => s.status?.oid);
+  const gone = useApp((s) => !!s.status && !s.status.files.some((f) => f.path === path && f.kind === "conflict"));
+  useEffect(() => {
+    if (gone) closeTab("merge:" + path);
+  }, [gone, path]);
   useEffect(() => {
     let dead = false;
+    setData(null);
     loadData(path)
       .then((d) => !dead && setData(d))
       .catch((e) => !dead && setError(String(e?.message || e)));
     return () => {
       dead = true;
     };
-  }, [path]);
+  }, [path, head]);
   if (error) return <div className="welcome">{error}</div>;
   if (!data) return <div className="welcome">Loading conflict...</div>;
   if (data.binary) return <BinaryConflict path={path} data={data} />;
@@ -199,7 +211,7 @@ function BinaryConflict({ path, data }: { path: string; data: MergeData }) {
   return (
     <div className="welcome">
       <div className="col" style={{ gap: 10, alignItems: "center" }}>
-        <div>Binary file conflict: {path}</div>
+        <div>Conflict in a binary or non-UTF-8 file: {path}</div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn" onClick={() => take("ours")}>Accept Left ({data.labels.left})</button>
           <button className="btn" onClick={() => take("theirs")}>Accept Right ({data.labels.right})</button>
@@ -422,7 +434,6 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
 
     // initial result: base with non-conflicting changes applied; conflicts keep base text
     const result: string[] = [];
-    const bl: Block[] = [];
     let pos = 0;
     const pending: { start: number; len: number; r: Region }[] = [];
     for (const r of data.regions) {
@@ -452,6 +463,10 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
 
     const subs: monaco.IDisposable[] = [];
     subs.push(C.m.onDidChangeContent(() => {
+      setCloseGuard("merge:" + path, async () => (await messageDialog("Cancel Merge", `Discard the merge result of ${path}?`, [
+        { key: "discard", text: "Discard", primary: true },
+        { key: "back", text: "Back to Merge" },
+      ], { icon: "warning" })) === "discard");
       recompute();
       refreshVisuals();
       bump();
@@ -513,6 +528,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
     }, 50);
 
     return () => {
+      setCloseGuard("merge:" + path, null);
       subs.forEach((s) => s.dispose());
       [L, C, R].forEach((x) => {
         x.e.dispose();
@@ -554,7 +570,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
     }
     let text = model().getValue();
     if (!data.finalNewline && text.endsWith(data.eol)) text = text.slice(0, -data.eol.length);
-    await finish(text);
+    await finish(data.bom + text);
   };
 
   // ---- render
@@ -596,8 +612,8 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
   return (
     <div className="col grow merge-tool" style={{ height: "100%" }} onKeyDownCapture={onKey}>
       <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)", height: 34 }}>
-        <button className="tbtn" title="Previous Conflict (Shift+F7)" onClick={() => navigate(-1)}><Icon name="previousOccurence" /></button>
-        <button className="tbtn" title="Next Conflict (F7)" onClick={() => navigate(1)}><Icon name="nextOccurence" /></button>
+        <button className="tbtn" title={withKeys("Previous Conflict (Shift+F7)")} onClick={() => navigate(-1)}><Icon name="previousOccurence" /></button>
+        <button className="tbtn" title={withKeys("Next Conflict (F7)")} onClick={() => navigate(1)}><Icon name="nextOccurence" /></button>
         <span className="tsep" />
         <span className="dim" style={{ padding: "0 4px" }}>Apply non-conflicting changes:</span>
         <button className="tbtn" title="Apply Non-Conflicting Changes from the Left Side" onClick={() => applyNonConflicting("left")}>Left</button>
@@ -629,7 +645,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
         <button className="btn" disabled={busy} onClick={() => acceptWhole("left")}>Accept Left</button>
         <button className="btn" disabled={busy} onClick={() => acceptWhole("right")}>Accept Right</button>
         <button className="btn primary" disabled={busy} onClick={apply}>Apply</button>
-        <button className="btn" disabled={busy} onClick={() => closeTab("merge:" + path)}>Cancel</button>
+        <button className="btn" disabled={busy} onClick={() => void requestCloseTab("merge:" + path)}>Cancel</button>
       </div>
     </div>
   );

@@ -1,7 +1,8 @@
 // Project tool window (Alt+1): file tree colored by VCS status, like JetBrains.
+import { isKey } from "../system/keys";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { backend } from "../backend";
-import { getState, repo, useApp, refreshAll } from "../store";
+import { useApp, refreshAll } from "../store";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { openFile } from "../workbench";
 import { fileIcon } from "../ui/fileIcons";
@@ -118,6 +119,11 @@ export function ProjectView() {
     if (!name) return;
     const p = dir ? dir + "/" + name : name;
     try {
+      // a folder cannot be read as text, so an error means that something is there as well
+      if (await backend.readTextFile(r.abs(p)).then((f) => f.exists, () => true)) {
+        notify({ type: "error", title: "Cannot create " + p, message: "A file or folder with this name already exists." });
+        return;
+      }
       if (isDir) await backend.writeTextFile(r.abs(p + "/.keep-tmp"), "").then(() => backend.removePath(r.abs(p + "/.keep-tmp")));
       else await backend.writeTextFile(r.abs(p), "");
       await loadDir(dir);
@@ -153,10 +159,10 @@ export function ProjectView() {
         }}
         onContextMenu={onContext}
         onKeyDown={(e, ns) => {
-          if (e.key === "F4" && ns[0] && !ns[0].data!.isDir) {
+          if (isKey(e, "F4") && ns[0] && !ns[0].data!.isDir) {
             e.preventDefault();
             openFile(ns[0].data!.path);
-          } else if (e.key === "Delete" && ns.length) {
+          } else if (isKey(e, "Delete") && ns.length) {
             e.preventDefault();
             deletePaths(ns.map((n) => n.data!.path).filter(Boolean));
           }
@@ -167,7 +173,3 @@ export function ProjectView() {
 }
 
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-
-export function getStatusKind(path: string) {
-  return getState().status?.files.find((f) => f.path === path)?.kind;
-}

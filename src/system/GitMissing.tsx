@@ -1,5 +1,5 @@
 // Full-window screen shown when no working git was found. Tells the user exactly what to do.
-import React, { useState } from "react";
+import { useState } from "react";
 import { backend } from "../backend";
 import type { GitCheck } from "./git";
 import { IS_WIN, IS_MAC } from "./programs";

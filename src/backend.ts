@@ -31,6 +31,8 @@ export interface FileContent {
   binary: boolean;
   size: number;
   exists: boolean;
+  /** false: some bytes are not UTF-8 and were replaced in `content`, so it must not be written back */
+  utf8: boolean;
 }
 
 export const isTauri = typeof (window as any).__TAURI_INTERNALS__ !== "undefined";

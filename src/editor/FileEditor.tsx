@@ -1,10 +1,12 @@
 // Text editor tab: Monaco + JetBrains-style VCS gutter change markers + "Annotate with Git Blame".
-import React, { useEffect, useRef, useState } from "react";
+import { withKeys, MAC_UI } from "../system/keys";
+import { useEffect, useRef, useState } from "react";
 import { monaco, languageFor, EDITOR_OPTIONS } from "./monaco";
 import { backend } from "../backend";
 import { getState, repo, useApp } from "../store";
-import { diffLines, hunkType, splitLines, type Hunk } from "../util/diff";
-import { emit, on, openDiff, setDirty } from "../workbench";
+import { diffLines, hunkType, type Hunk } from "../util/diff";
+import { emit, on, openDiff, setDirty, wbState, type EditorTab } from "../workbench";
+import { flushWrites, saveText, splitBom } from "./saving";
 import { WORKING } from "../git/repo";
 import { showContextMenu, showPopup, notify, type MenuItem } from "../ui/overlays";
 import { buildMenu } from "../actions/registry";
@@ -15,41 +17,66 @@ interface ModelEntry {
   savedVersion: number;
   viewState: monaco.editor.ICodeEditorViewState | null;
   headText: string | null;
-  diskText: string;
+  diskText: string; // as on disk, with the byte order mark
+  bom: string;
+  utf8: boolean; // false: shown read-only, saving would damage it
 }
 const models = new Map<string, ModelEntry>();
 
-export function getOpenModel(path: string) {
-  return models.get(path)?.model;
+/** Lines as the editor counts them: with an empty one after the last line break, without the BOM. */
+const headLines = (s: string) => (s ? splitBom(s)[1].split(/\r\n|\r|\n/) : []);
+
+const isDirty = (e: ModelEntry) => !e.model.isDisposed() && e.model.getAlternativeVersionId() !== e.savedVersion;
+
+/** Show another version of the file (it changed on disk) as the saved one. */
+function replaceContent(path: string, e: ModelEntry, disk: string) {
+  if (e.model.isDisposed()) return;
+  const [bom, text] = splitBom(disk);
+  e.bom = bom;
+  e.diskText = disk;
+  e.model.pushEditOperations([], [{ range: e.model.getFullModelRange(), text }], () => null);
+  e.savedVersion = e.model.getAlternativeVersionId();
+  setDirty(path, false);
 }
 
-export function disposeModel(path: string) {
-  const m = models.get(path);
-  if (m) {
-    m.model.dispose();
-    models.delete(path);
+// A closed tab gives its text model back (after saving), so reopening shows the current content.
+on("tabs:closed", (tabs: EditorTab[]) => {
+  for (const t of tabs) {
+    if (t.kind !== "file") continue;
+    const key = t.readOnlyRev ? `${t.readOnlyRev}:${t.path}` : t.path;
+    setTimeout(async () => {
+      const e = models.get(key);
+      if (!e) return;
+      if (!t.readOnlyRev && isDirty(e)) await saveEntry(t.path, e).catch(() => {});
+      if (isDirty(e) || models.get(key) !== e || wbState().tabs.some((x) => x.id === t.id)) return;
+      models.delete(key);
+      e.model.dispose();
+    });
   }
-}
+});
 
 /** Save all dirty editors (JetBrains saves before any VCS operation). */
 export async function saveAll() {
-  for (const [path, e] of models) {
-    if (e.model.getAlternativeVersionId() !== e.savedVersion) await saveEntry(path, e);
-  }
+  for (const [path, e] of [...models]) if (e.utf8 && isDirty(e)) await saveEntry(path, e);
+  await flushWrites();
 }
 
 async function saveEntry(path: string, e: ModelEntry) {
-  const text = e.model.getValue();
-  await backend.writeTextFile(repo().abs(path), text);
-  e.savedVersion = e.model.getAlternativeVersionId();
-  e.diskText = text;
-  setDirty(path, false);
+  let version = 0;
+  const r = await saveText(
+    path,
+    () => {
+      if (!isDirty(e)) return null;
+      version = e.model.getAlternativeVersionId();
+      return e.bom + e.model.getValue();
+    },
+    e,
+  );
+  if (r === "nothing" || r === "cancelled") return;
+  if (r !== "saved") return replaceContent(path, e, r.disk);
+  e.savedVersion = version;
+  setDirty(path, isDirty(e));
   emit("file:saved", { path });
-}
-
-export interface EditorHandle {
-  editor: monaco.editor.IStandaloneCodeEditor;
-  path: string;
 }
 
 export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: number; readOnlyRev?: string }) {
@@ -59,6 +86,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
   const decoRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [binary, setBinary] = useState(false);
+  const [notUtf8, setNotUtf8] = useState(false);
   const [blame, setBlame] = useState<{ rev?: string } | null>(null);
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const statusVersion = useApp((s) => s.statusVersion);
@@ -73,7 +101,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
     (async () => {
       let entry = models.get(key);
       if (!entry) {
-        const f = readOnlyRev ? await repo().fileAt(readOnlyRev, path) : await backend.readTextFile(repo().abs(path));
+        const f = readOnlyRev ? { ...(await repo().fileAt(readOnlyRev, path)), utf8: true } : await backend.readTextFile(repo().abs(path));
         if (disposed) return;
         if (f.binary) {
           setBinary(true);
@@ -85,12 +113,14 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
         }
         const uri = monaco.Uri.from({ scheme: readOnlyRev ? "gitrev" : "file", path: "/" + path, query: readOnlyRev || "" });
         const model = monaco.editor.getModel(uri) || monaco.editor.createModel(f.content, languageFor(path), uri);
-        entry = { model, savedVersion: model.getAlternativeVersionId(), viewState: null, headText: null, diskText: f.content };
+        entry = { model, savedVersion: model.getAlternativeVersionId(), viewState: null, headText: null, diskText: f.content, bom: splitBom(f.content)[0], utf8: f.utf8 };
         models.set(key, entry);
       }
       if (disposed || !host.current) return;
       const e = entry;
-      ed = monaco.editor.create(host.current, { ...EDITOR_OPTIONS, model: e.model, readOnly: !!readOnlyRev });
+      const readOnly = !!readOnlyRev || !e.utf8;
+      setNotUtf8(!e.utf8);
+      ed = monaco.editor.create(host.current, { ...EDITOR_OPTIONS, model: e.model, readOnly });
       edRef.current = ed;
       setEditor(ed);
       decoRef.current = ed.createDecorationsCollection();
@@ -98,7 +128,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
       if (line) revealLine(ed, line);
       ed.focus();
 
-      if (!readOnlyRev) {
+      if (!readOnly) {
         subs.push(
           e.model.onDidChangeContent(() => {
             setDirty(path, e.model.getAlternativeVersionId() !== e.savedVersion);
@@ -106,8 +136,10 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
           }),
         );
         ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
+        subs.push(ed.addAction({ id: "gv.replace", label: "Replace", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyR], run: (e) => e.trigger("key", "editor.action.startFindReplaceAction", null) }));
         subs.push(ed.onDidBlurEditorText(() => save()));
       }
+      if (MAC_UI) subs.push(ed.addAction({ id: "gv.gotoLine", label: "Go to Line", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyL], run: (e) => e.trigger("key", "editor.action.gotoLine", null) }));
       subs.push(
         ed.onMouseDown((ev) => {
           if (ev.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS && ev.target.position) {
@@ -145,7 +177,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
       const e = models.get(key);
       if (ed && e) {
         e.viewState = ed.saveViewState();
-        if (!readOnlyRev && e.model.getAlternativeVersionId() !== e.savedVersion) saveEntry(path, e).catch(() => {});
+        if (!readOnlyRev && e.utf8 && isDirty(e)) saveEntry(path, e).catch((err) => notify({ type: "error", title: "Cannot save " + path, message: String(err?.message || err) }));
       }
       ed?.dispose();
       edRef.current = null;
@@ -161,12 +193,12 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
     if (!e) return;
     (async () => {
       const f = await backend.readTextFile(repo().abs(path));
-      if (!f.exists || f.binary) return;
-      const dirty = e.model.getAlternativeVersionId() !== e.savedVersion;
-      if (!dirty && f.content !== e.diskText && f.content !== e.model.getValue()) {
-        e.model.pushEditOperations([], [{ range: e.model.getFullModelRange(), text: f.content }], () => null);
-        e.savedVersion = e.model.getAlternativeVersionId();
-        e.diskText = f.content;
+      if (!f.exists || f.binary || e.model.isDisposed()) return;
+      if (!isDirty(e) && f.content !== e.diskText) {
+        e.utf8 = f.utf8;
+        edRef.current?.updateOptions({ readOnly: !f.utf8 });
+        setNotUtf8(!f.utf8);
+        replaceContent(path, e, f.content);
       }
       await loadHead();
       updateMarkers();
@@ -197,14 +229,14 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
   function updateMarkers() {
     const e = models.get(key);
     const ed = edRef.current;
-    if (!e || !ed || !decoRef.current) return;
+    if (!e || !ed || !decoRef.current || e.model.isDisposed()) return;
     if (e.headText == null) {
       // unversioned: JetBrains shows no markers
       hunksRef.current = [];
       decoRef.current.set([]);
       return;
     }
-    const hunks = diffLines(splitLines(e.headText), e.model.getLinesContent());
+    const hunks = diffLines(headLines(e.headText), e.model.getLinesContent());
     hunksRef.current = hunks;
     const decos: monaco.editor.IModelDeltaDecoration[] = hunks.map((h) => {
       const t = hunkType(h);
@@ -231,8 +263,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
 
   async function save() {
     const e = models.get(key);
-    if (!e || readOnlyRev) return;
-    if (e.model.getAlternativeVersionId() === e.savedVersion) return;
+    if (!e || readOnlyRev || !e.utf8 || !isDirty(e)) return;
     try {
       await saveEntry(path, e);
     } catch (err: any) {
@@ -243,7 +274,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
   function rollbackHunk(h: Hunk) {
     const e = models.get(key);
     if (!e || e.headText == null) return;
-    const old = splitLines(e.headText).slice(h.aStart, h.aStart + h.aLen);
+    const old = headLines(e.headText).slice(h.aStart, h.aStart + h.aLen);
     const m = e.model;
     const eol = m.getEOL();
     let range: monaco.Range;
@@ -273,14 +304,14 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
   function showChangePopup(h: Hunk, ev: MouseEvent) {
     const e = models.get(key);
     if (!e) return;
-    const old = e.headText != null ? splitLines(e.headText).slice(h.aStart, h.aStart + h.aLen) : [];
+    const old = e.headText != null ? headLines(e.headText).slice(h.aStart, h.aStart + h.aLen) : [];
     const idx = hunksRef.current.indexOf(h);
     const close = showPopup({ x: ev.clientX + 8, y: ev.clientY + 8 }, (closeFn) => (
       <div className="col" style={{ minWidth: 360, maxWidth: 800 }}>
         <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)" }}>
           <button className="tbtn" title="Previous Change" disabled={idx <= 0} onClick={() => { closeFn(); goHunk(idx - 1, ev); }}>↑</button>
           <button className="tbtn" title="Next Change" disabled={idx >= hunksRef.current.length - 1} onClick={() => { closeFn(); goHunk(idx + 1, ev); }}>↓</button>
-          <button className="tbtn" title="Rollback (Ctrl+Alt+Z)" onClick={() => { closeFn(); rollbackHunk(h); }}>↶ Rollback</button>
+          <button className="tbtn" title={withKeys("Rollback (Ctrl+Alt+Z)")} onClick={() => { closeFn(); rollbackHunk(h); }}>↶ Rollback</button>
           <button className="tbtn" title="Show Diff" onClick={() => { closeFn(); openDiff([{ title: path, left: { rev: "HEAD", path, label: "HEAD" }, right: { rev: WORKING, path, label: "Your version" } }]); }}>⇄ Show Diff</button>
           <span className="grow" />
           <span className="dim" style={{ padding: "0 8px", fontSize: 12 }}>{hunkType(h) === "added" ? "Added lines" : hunkType(h) === "deleted" ? "Deleted lines" : "Modified lines"}</span>
@@ -305,7 +336,9 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
   if (binary) return <div className="welcome">Binary file — cannot be shown in the editor.</div>;
   if (error) return <div className="welcome">{error}</div>;
   return (
-    <div className="row grow" style={{ alignItems: "stretch", height: "100%" }}>
+    <div className="col grow" style={{ height: "100%", minWidth: 0 }}>
+    {notUtf8 && <div className="editor-note">This file is not in UTF-8. It is shown read-only: saving it would damage the other characters.</div>}
+    <div className="row grow" style={{ alignItems: "stretch", minHeight: 0 }}>
       {blame && editor && (
         <BlameGutter
           editor={editor}
@@ -315,6 +348,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
         />
       )}
       <div ref={host} className="grow" style={{ height: "100%" }} />
+    </div>
     </div>
   );
 

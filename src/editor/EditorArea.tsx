@@ -1,6 +1,6 @@
 // Editor tabs area (center of the window).
-import React from "react";
-import { useWb, activateTab, closeTab, closeOtherTabs, closeAllTabs, type EditorTab } from "../workbench";
+import { keyLabel } from "../system/keys";
+import { useWb, activateTab, requestCloseTab, closeOtherTabs, closeAllTabs, type EditorTab } from "../workbench";
 import { FileEditor } from "./FileEditor";
 import { DiffViewer } from "./DiffViewer";
 import { MergeTool } from "./MergeTool";
@@ -26,12 +26,12 @@ export function EditorArea() {
               onMouseDown={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
-                  closeTab(t.id);
+                  void requestCloseTab(t.id);
                 } else if (e.button === 0) activateTab(t.id);
               }}
               onContextMenu={(e) =>
                 showContextMenu(e, [
-                  { text: "Close", shortcut: "Ctrl+F4", action: () => closeTab(t.id) },
+                  { text: "Close", shortcut: "Ctrl+F4", action: () => requestCloseTab(t.id) },
                   { text: "Close Other Tabs", action: () => closeOtherTabs(t.id) },
                   { text: "Close All Tabs", action: () => closeAllTabs() },
                   ...(t.kind === "file" ? ["-" as const, { text: "Copy Path", action: () => navigator.clipboard.writeText(t.path) }] : []),
@@ -46,7 +46,7 @@ export function EditorArea() {
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  closeTab(t.id);
+                  void requestCloseTab(t.id);
                 }}
               >
                 ✕
@@ -55,19 +55,27 @@ export function EditorArea() {
           ))}
         </div>
       )}
-      <div className="editor-body">{tab ? <TabContent key={tab.id} tab={tab} /> : <Welcome />}</div>
+      <div className="editor-body">
+        {/* Merge tabs stay mounted: the result being edited lives in the component. */}
+        {tabs.map((t) =>
+          t.kind === "merge" ? (
+            <div key={t.id} style={{ display: t.id === active ? "contents" : "none" }}>
+              <MergeTool path={t.path} />
+            </div>
+          ) : null,
+        )}
+        {!tab ? <Welcome /> : tab.kind === "merge" ? null : <TabContent key={tab.id} tab={tab} />}
+      </div>
     </div>
   );
 }
 
-function TabContent({ tab }: { tab: EditorTab }) {
+function TabContent({ tab }: { tab: Exclude<EditorTab, { kind: "merge" }> }) {
   switch (tab.kind) {
     case "file":
       return <FileEditor path={tab.path} line={tab.line} readOnlyRev={tab.readOnlyRev} />;
     case "diff":
       return <DiffViewer tabId={tab.id} chain={tab.chain} index={tab.index} />;
-    case "merge":
-      return <MergeTool path={tab.path} />;
     case "custom":
       return <>{tab.render()}</>;
   }
@@ -104,7 +112,7 @@ function Welcome() {
           {rows.map(([a, b]) => (
             <tr key={a}>
               <td style={{ textAlign: "right" }}>{a}</td>
-              <td className="kbd">{b}</td>
+              <td className="kbd">{keyLabel(b)}</td>
             </tr>
           ))}
         </tbody>

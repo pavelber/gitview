@@ -1,11 +1,12 @@
 // Commit tab of the Commit tool window: changes tree with checkboxes + commit message panel (non-modal commit).
+import { isKey, isMod, withKeys } from "../system/keys";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { Split } from "../ui/Split";
 import { Icon } from "../ui/Icon";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
 import { confirmDialog, messageDialog, notify, showContextMenu, showDialog, showMenu, showPopup, type MenuItem } from "../ui/overlays";
-import { refreshAll, repo, runTask, useApp } from "../store";
+import { getState, refreshAll, repo, runTask, useApp } from "../store";
 import { on, openDiff, openFile } from "../workbench";
 import { registerShortcut } from "../actions/registry";
 import { actions } from "../actions/gitActions";
@@ -52,6 +53,8 @@ type Group = "conflicts" | "changes" | "unversioned";
 const PREFIX: Record<Group, string> = { conflicts: "x:", changes: "c:", unversioned: "u:" };
 const groupOf = (f: StatusFile): Group => (f.kind === "conflict" ? "conflicts" : f.kind === "unversioned" ? "unversioned" : "changes");
 
+const NO_FILES: StatusFile[] = []; // one array: a new one on every render would never settle
+
 export function CommitTab() {
   const status = useApp((s) => s.status);
   const root = useApp((s) => s.repo?.root ?? "");
@@ -76,7 +79,7 @@ export function CommitTab() {
 
   // ---------------------------------------------------------------- model
 
-  const files = status?.files ?? [];
+  const files = status?.files ?? NO_FILES;
   const { nodes, byId } = useMemo(() => {
     const byId = new Map<string, StatusFile>();
     const groups: Record<Group, StatusFile[]> = { conflicts: [], changes: [], unversioned: [] };
@@ -239,6 +242,11 @@ export function CommitTab() {
     try {
       await saveAll();
       const paths = pathsOf(list);
+      const extras = repo().wholeCommitExtras(getState().status, paths);
+      if (extras.length) {
+        const shown = extras.slice(0, 10).join("\n") + (extras.length > 10 ? `\n… and ${extras.length - 10} more` : "");
+        if (!(await confirmDialog("Commit Merge", `Git can only commit a merge as a whole. These staged files will be included too:\n${shown}`, "Commit"))) return;
+      }
       const ok = await runTask("Committing", async () => {
         await repo().commit(msg, paths.length ? paths : null, { amend, author: author.trim() || undefined, signOff });
         return true;
@@ -363,20 +371,19 @@ export function CommitTab() {
 
   const onTreeKey = (e: React.KeyboardEvent, ns: TreeNode<StatusFile>[]) => {
     const list = collectItems(ns);
-    const key = e.key.toLowerCase();
-    if (e.ctrlKey && !e.altKey && key === "d") {
+    if (isKey(e, "Ctrl+D")) {
       e.preventDefault();
       if (list.length) showDiff(list);
-    } else if (e.key === "F4") {
+    } else if (isKey(e, "F4")) {
       e.preventDefault();
       jumpToSource(list);
-    } else if (e.key === "Delete") {
+    } else if (isKey(e, "Delete")) {
       e.preventDefault();
       void deleteFiles(list);
-    } else if (e.ctrlKey && e.altKey && e.code === "KeyZ") {
+    } else if (isKey(e, "Ctrl+Alt+Z")) {
       e.preventDefault();
       rollback(list);
-    } else if (e.ctrlKey && e.altKey && e.code === "KeyA") {
+    } else if (isKey(e, "Ctrl+Alt+A")) {
       e.preventDefault();
       void addToVcs(list);
     }
@@ -418,10 +425,10 @@ export function CommitTab() {
         <button className="tbtn" title="Refresh" onClick={() => void refreshAll()}>
           <Icon name="refresh" />
         </button>
-        <button className="tbtn" title="Rollback...  (Ctrl+Alt+Z)" disabled={!hasChanges} onClick={() => rollback(selForActions)}>
+        <button className="tbtn" title={withKeys("Rollback...  (Ctrl+Alt+Z)")} disabled={!hasChanges} onClick={() => rollback(selForActions)}>
           <Icon name="rollback" />
         </button>
-        <button className="tbtn" title="Show Diff  (Ctrl+D)" disabled={!hasChanges} onClick={() => showDiff(selForActions)}>
+        <button className="tbtn" title={withKeys("Show Diff  (Ctrl+D)")} disabled={!hasChanges} onClick={() => showDiff(selForActions)}>
           <Icon name="diff" />
         </button>
         <button className="tbtn" title="View Options" onClick={viewOptions}>
@@ -463,14 +470,18 @@ export function CommitTab() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={(e) => {
-                if (e.ctrlKey && e.key === "Enter") {
+                if (isMod(e) && e.key === "Enter") {
                   e.preventDefault();
                   void doCommit(false);
-                } else if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "m") {
+                } else if (isKey(e, "Ctrl+M")) {
                   e.preventDefault();
                   const r = e.currentTarget.getBoundingClientRect();
                   showHistory({ x: r.left, y: r.top + 24 });
-                } else if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === "m") {
+                } else if (isKey(e, "Ctrl+O")) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  showOptions({ x: r.right - 200, y: r.bottom - 80 });
+                } else if (isKey(e, "Alt+M")) {
                   e.preventDefault();
                   void toggleAmend(!amend);
                 }
@@ -478,7 +489,7 @@ export function CommitTab() {
             />
             <button
               className="tbtn cm-hist"
-              title="Commit Message History  (Ctrl+M)"
+              title={withKeys("Commit Message History  (Ctrl+M)")}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 showHistory({ x: r.left, y: r.bottom });
@@ -488,14 +499,14 @@ export function CommitTab() {
             </button>
           </div>
           <div className="cm-actions">
-            <label className="check" title="Amend Commit  (Alt+M)">
+            <label className="check" title={withKeys("Amend Commit  (Alt+M)")}>
               <input type="checkbox" checked={amend} onChange={(e) => void toggleAmend(e.target.checked)} />
               Amend
             </label>
             <span style={{ flex: 1 }} />
             <button
               className="tbtn"
-              title="Show Commit Options  (Ctrl+O)"
+              title={withKeys("Show Commit Options  (Ctrl+O)")}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 showOptions({ x: r.left - 200, y: r.top - 110 });
@@ -505,10 +516,10 @@ export function CommitTab() {
             </button>
           </div>
           <div className="cm-actions">
-            <button className="btn primary" disabled={busy} onClick={() => void doCommit(false)} title={nChecked ? `Commit ${plural(nChecked, "file")}  (Ctrl+Enter)` : "No changes selected"}>
+            <button className="btn primary" disabled={busy} onClick={() => void doCommit(false)} title={nChecked ? withKeys(`Commit ${plural(nChecked, "file")}  (Ctrl+Enter)`) : "No changes selected"}>
               {amend ? "Amend Commit" : "Commit"}
             </button>
-            <button className="btn" disabled={busy} onClick={() => void doCommit(true)} title="Commit and Push...  (Ctrl+Alt+K)">
+            <button className="btn" disabled={busy} onClick={() => void doCommit(true)} title={withKeys("Commit and Push...  (Ctrl+Alt+K)")}>
               Commit and Push...
             </button>
           </div>

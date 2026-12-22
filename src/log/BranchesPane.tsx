@@ -1,4 +1,5 @@
 // Branches pane (left tree of the Log): HEAD, Local, Remote, Tags with favorites and incoming/outgoing arrows.
+import { isKey, withKeys } from "../system/keys";
 import React, { useEffect, useMemo, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { Icon } from "../ui/Icon";
@@ -230,7 +231,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
 
   const onKey = (e: React.KeyboardEvent, ns: TreeNode<NodeData>[]) => {
     const bs = selBranches(ns);
-    if (e.key === "Delete" && bs.length) {
+    if (isKey(e, "Delete") && bs.length) {
       doDelete();
       e.preventDefault();
     } else if (e.key === "F2" && bs.length === 1 && bs[0].type === "local") {
@@ -239,7 +240,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
     } else if (e.key === "F1" && e.altKey && bs.length === 1) {
       onNavigate(bs[0]);
       e.preventDefault();
-    } else if (e.key === "n" && e.ctrlKey && e.altKey) {
+    } else if (isKey(e, "Ctrl+Alt+N")) {
       actions.newBranchDialog(bs[0]?.name);
       e.preventDefault();
     }
@@ -269,7 +270,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
           <Icon name="general/chevronLeft" />
         </button>
         <div className="tsep" />
-        <button className="tbtn" title="New Branch (Ctrl+Alt+N)" onClick={() => actions.newBranchDialog(single?.name)}>
+        <button className="tbtn" title={withKeys("New Branch (Ctrl+Alt+N)")} onClick={() => actions.newBranchDialog(single?.name)}>
           <Icon name="add" />
         </button>
         <button className="tbtn" title="Update Selected" disabled={!onlyLocals} onClick={() => actions.updateBranches(sBranches)}>
@@ -290,7 +291,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
         <button className="tbtn" title={favState ? "Unmark as Favorite" : "Mark as Favorite"} disabled={!sBranches.length} onClick={() => setFav(sBranches, !favState)}>
           <Icon name={favState ? "starFilled" : "star"} />
         </button>
-        <button className="tbtn" title="Navigate Log to Selected Branch Head (Alt+F1)" disabled={!single} onClick={() => single && onNavigate(single)}>
+        <button className="tbtn" title={withKeys("Navigate Log to Selected Branch Head (Alt+F1)")} disabled={!single} onClick={() => single && onNavigate(single)}>
           <Icon name="locate" />
         </button>
         <div className="tsep" />

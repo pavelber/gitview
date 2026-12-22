@@ -1,7 +1,7 @@
 // Variant B: explanation prose that sits ABOVE a code range inside the diff, like a paragraph in
 // a document (literate-programming style), not like a review comment: no avatar, no thread,
 // typographic text with an accent rule, chapter label, and the detail switch at hand.
-import React, { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { getActive, subscribeActive } from "./state";
 import type { Annotation } from "../annotations";
 import { DetailSwitch, Prose, Sparkle, useDetail } from "./ui";

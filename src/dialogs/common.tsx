@@ -25,14 +25,5 @@ export function Check({ checked, onChange, children, disabled }: { checked: bool
   );
 }
 
-export function Footer({ children, left }: { children: React.ReactNode; left?: React.ReactNode }) {
-  return (
-    <div className="dfooter">
-      {left && <div className="left">{left}</div>}
-      {children}
-    </div>
-  );
-}
-
 /** Branch-name / ref-name validation via `git check-ref-format`. */
 export const ERR_STYLE: React.CSSProperties = { color: "var(--error)" };

@@ -3,7 +3,7 @@
 import React from "react";
 import type { GhRepo, GhReview } from "../github/api";
 import { usePr, StateBadge, LabelChip, PrIcon } from "./common";
-import { Avatar, GhHtml, MessageView, ThreadView, relTime } from "./ThreadView";
+import { Avatar, GhHtml, ThreadView, relTime } from "./ThreadView";
 import { getAnnotations, type Annotation } from "./annotations";
 import { diffChain, type PrData } from "./model";
 import { openDiff } from "../workbench";

@@ -1,5 +1,6 @@
 // Shared bits of the Pull Requests UI: state icon/badge, PR data cache, GitHub login panel.
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { GIT_SIGN_IN } from "../github/auth";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { PrState, GhRepo } from "../github/api";
 import { loginWithToken, loginWithGit } from "../github/api";
 import { loadPr, type PrData } from "./model";
@@ -101,7 +102,7 @@ export function LoginPanel({ gh, message }: { gh: GhRepo; message?: string }) {
       </div>
       {message && <div className="dim" style={{ fontSize: 12 }}>{message}</div>}
       <div className="row" style={{ gap: 8 }}>
-        <button className="btn primary" onClick={() => gitLogin(gh)} title="Uses the GitHub sign-in of Git Credential Manager; git push gets it too">
+        <button className="btn primary" onClick={() => gitLogin(gh)} title={`Uses the GitHub sign-in of ${GIT_SIGN_IN}; git push gets it too`}>
           Log In with Git…
         </button>
         <button className="btn" onClick={() => tokenDialog(gh)}>
@@ -116,14 +117,14 @@ export function LoginPanel({ gh, message }: { gh: GhRepo; message?: string }) {
 let gitLoginRunning = false;
 export async function gitLogin(gh: GhRepo) {
   if (gitLoginRunning) {
-    notify({ type: "info", title: "Sign-in is in progress", message: "Finish it in the Git Credential Manager window or the browser." });
+    notify({ type: "info", title: "Sign-in is in progress", message: `Finish it in the window of ${GIT_SIGN_IN} or in the browser.` });
     return;
   }
   gitLoginRunning = true;
-  notify({ type: "info", title: `Signing in to ${gh.host}…`, message: "Git Credential Manager may open a window or your browser." });
+  notify({ type: "info", title: `Signing in to ${gh.host}…`, message: `${GIT_SIGN_IN} may open a window or your browser.` });
   try {
     const login = await loginWithGit(gh.host, gh.apiBase);
-    notify({ type: "info", title: `Logged in to ${gh.host} as ${login}`, message: "Using Git Credential Manager" });
+    notify({ type: "info", title: `Logged in to ${gh.host} as ${login}`, message: `Using ${GIT_SIGN_IN}` });
   } catch (e: any) {
     notify({ type: "error", title: "Git sign-in failed", message: String(e?.message || e) });
   } finally {

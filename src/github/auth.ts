@@ -6,7 +6,7 @@
 // fallback (public repositories, 60 requests/hour).
 import { backend, getGitProgram } from "../backend";
 import { gitStatus } from "../system/git";
-import { sysEnv, tempDir } from "../system/programs";
+import { sysEnv, tempDir, IS_WIN } from "../system/programs";
 
 export type TokenSource = "manual" | "git";
 export interface Auth {
@@ -39,6 +39,9 @@ const signedOut = new Set<string>();
 /** Synchronous view for request headers; null until ensureAuth(host) settled or when anonymous. */
 export const currentAuth = (host: string): Auth | null => resolved.get(host) ?? null;
 export const authKnown = (host: string) => resolved.has(host);
+
+/** What the UI calls the sign-in that git already has. */
+export const GIT_SIGN_IN = IS_WIN ? "Git Credential Manager" : "Git's credential helper";
 
 /** Bumped by every explicit login/logout: a slower background lookup must not overwrite it. */
 const epoch = new Map<string, number>();
@@ -129,7 +132,9 @@ export async function loginWithToken(host: string, apiBase: string, token: strin
  */
 export async function loginWithGit(host: string, apiBase: string): Promise<string> {
   if (!gitStatus()?.ok) throw new Error("Git is not installed, so its credential manager cannot be used. Log in with a token instead.");
-  const noCred = "Git's credential helper returned no credential. Make sure Git Credential Manager is installed (it comes with Git for Windows) or log in with a token.";
+  const noCred = IS_WIN
+    ? "Git's credential helper returned no credential. Make sure Git Credential Manager is installed (it comes with Git for Windows) or log in with a token."
+    : "Git has no GitHub sign-in for HTTPS on this computer (an SSH key is not enough for the GitHub API). Log in with a token, or set git up once in Terminal: gh auth login, then gh auth setup-git";
   let g = await gitCredential(host, true);
   if (!g) throw new Error(noCred);
   let login: string;

@@ -1,5 +1,5 @@
 // Git tool window > Console tab: every git command executed, with output (like JetBrains).
-import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { gitConsole } from "./repo";
 
 let version = 0;

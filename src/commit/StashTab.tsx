@@ -1,4 +1,5 @@
 // Stash tab of the Commit tool window (JetBrains "Stash" tab): list of stashes + changed files of the selected one.
+import { isKey } from "../system/keys";
 import { useEffect, useMemo, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { Split } from "../ui/Split";
@@ -174,7 +175,7 @@ export function StashTab() {
           onContextMenu={stashMenu}
           onKeyDown={(e, nodes) => {
             const s = nodes[0]?.data;
-            if (e.key === "Delete" && s) {
+            if (isKey(e, "Delete") && s) {
               e.preventDefault();
               void drop(s);
             }
@@ -189,11 +190,11 @@ export function StashTab() {
           onOpen={(n) => n.data && void showDiff(undefined, n.data.path)}
           onContextMenu={fileMenu}
           onKeyDown={(e) => {
-            if (e.ctrlKey && e.key.toLowerCase() === "d") {
+            if (isKey(e, "Ctrl+D")) {
               e.preventDefault();
               const fs = selectedFiles();
               void showDiff(undefined, fs[0]?.path);
-            } else if (e.key === "F4") {
+            } else if (isKey(e, "F4")) {
               e.preventDefault();
               const f = selectedFiles()[0];
               if (f && f.kind !== "deleted") openFile(f.path);
