@@ -314,7 +314,7 @@ export function FileEditor({ path, line, readOnlyRev }: { path: string; line?: n
           <button className="tbtn" title={withKeys("Rollback (Ctrl+Alt+Z)")} onClick={() => { closeFn(); rollbackHunk(h); }}>↶ Rollback</button>
           <button className="tbtn" title="Show Diff" onClick={() => { closeFn(); openDiff([{ title: path, left: { rev: "HEAD", path, label: "HEAD" }, right: { rev: WORKING, path, label: "Your version" } }]); }}>⇄ Show Diff</button>
           <span className="grow" />
-          <span className="dim" style={{ padding: "0 8px", fontSize: 12 }}>{hunkType(h) === "added" ? "Added lines" : hunkType(h) === "deleted" ? "Deleted lines" : "Modified lines"}</span>
+          <span className="dim" style={{ padding: "0 8px", fontSize: "var(--fs-md)" }}>{hunkType(h) === "added" ? "Added lines" : hunkType(h) === "deleted" ? "Deleted lines" : "Modified lines"}</span>
         </div>
         {old.length > 0 && (
           <pre className="mono selectable" style={{ margin: 0, padding: "6px 10px", background: "var(--diff-deleted)", maxHeight: 300, overflow: "auto" }}>{old.join("\n")}</pre>

@@ -1,5 +1,6 @@
 // GitHub sign-in. Order of token sources for a host:
-//   1. a token the user entered by hand in GitViewer (an explicit choice wins; kept in localStorage);
+//   1. a token the user entered by hand in GitViewer (an explicit choice wins; kept in the
+//      system's password store);
 //   2. the token git already has for https://<host> (Git Credential Manager or any other
 //      credential helper), read with `git credential fill` without any UI. Kept in memory only.
 // So a machine where `git push` to GitHub works needs no extra sign-in. Anonymous access is the
@@ -64,8 +65,28 @@ async function gitCredential(host: string, interactive: boolean): Promise<{ toke
   return token ? { token, cred: r.stdout } : null;
 }
 
+/** False when this system has no password store, or it refused. */
+const saveToken = (host: string, token: string | null) =>
+  backend.secretSet(manualKey(host), token).then(
+    () => true,
+    () => false,
+  );
+
+async function savedToken(host: string): Promise<string | null> {
+  // Up to 0.1.0 the token was kept in localStorage, in plain text.
+  const old = localStorage.getItem(manualKey(host));
+  if (old && (await saveToken(host, old))) localStorage.removeItem(manualKey(host));
+  return old ?? (await backend.secretGet(manualKey(host)).catch(() => null));
+}
+
+/** Returns false if the token could not be deleted. */
+function forgetToken(host: string) {
+  localStorage.removeItem(manualKey(host));
+  return saveToken(host, null);
+}
+
 async function resolve(host: string): Promise<Auth | null> {
-  const manual = localStorage.getItem(manualKey(host));
+  const manual = await savedToken(host);
   if (manual) return { token: manual, source: "manual" };
   if (signedOut.has(host)) return null;
   if (!gitStatus()?.ok) {
@@ -115,15 +136,15 @@ async function whoAmI(apiBase: string, token: string): Promise<string> {
   return (await res.json()).login as string;
 }
 
-/** Verify a personal access token and keep it. Returns the login. */
-export async function loginWithToken(host: string, apiBase: string, token: string): Promise<string> {
+/** Verify a personal access token and keep it. `saved` is false if it is kept only until the app is closed. */
+export async function loginWithToken(host: string, apiBase: string, token: string): Promise<{ login: string; saved: boolean }> {
   const login = await whoAmI(apiBase, token);
   bump(host);
-  localStorage.setItem(manualKey(host), token);
+  localStorage.removeItem(manualKey(host));
   signedOut.delete(host);
   resolved.set(host, { token, source: "manual" });
   changed();
-  return login;
+  return { login, saved: await saveToken(host, token) };
 }
 
 /**
@@ -150,7 +171,7 @@ export async function loginWithGit(host: string, apiBase: string): Promise<strin
   }
   await credential("approve", g.cred).catch(() => {});
   bump(host);
-  localStorage.removeItem(manualKey(host));
+  await forgetToken(host);
   signedOut.delete(host);
   resolved.set(host, { token: g.token, source: "git", cred: g.cred });
   changed();
@@ -158,10 +179,10 @@ export async function loginWithGit(host: string, apiBase: string): Promise<strin
 }
 
 /** Forget the token in GitViewer. A git credential stays in git (GitViewer only stops using it). */
-export function logout(host: string) {
+export function logout(host: string): Promise<boolean> {
   bump(host);
-  localStorage.removeItem(manualKey(host));
   signedOut.add(host);
   resolved.set(host, null);
   changed();
+  return forgetToken(host);
 }

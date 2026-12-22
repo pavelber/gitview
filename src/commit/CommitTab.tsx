@@ -1,11 +1,12 @@
 // Commit tab of the Commit tool window: changes tree with checkboxes + commit message panel (non-modal commit).
 import { isKey, isMod, withKeys } from "../system/keys";
+import { showPatchDialog } from "../dialogs/SimpleDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { Split } from "../ui/Split";
 import { Icon } from "../ui/Icon";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
-import { confirmDialog, messageDialog, notify, showContextMenu, showDialog, showMenu, showPopup, type MenuItem } from "../ui/overlays";
+import { confirmDialog, messageDialog, notify, showContextMenu, showMenu, showPopup, type MenuItem } from "../ui/overlays";
 import { getState, refreshAll, repo, runTask, useApp } from "../store";
 import { on, openDiff, openFile } from "../workbench";
 import { registerShortcut } from "../actions/registry";
@@ -103,9 +104,9 @@ export function CommitTab() {
     };
     add("conflicts", "Merge Conflicts", {
       right: (
-        <span className="link" onMouseDown={(e) => e.stopPropagation()} onClick={() => void actions.resolveConflicts()}>
+        <button className="link" onMouseDown={(e) => e.stopPropagation()} onClick={() => void actions.resolveConflicts()}>
           Resolve
-        </span>
+        </button>
       ),
     });
     add("changes", "Changes");
@@ -197,7 +198,7 @@ export function CommitTab() {
       notify({ type: "info", title: "Nothing to include in the patch" });
       return;
     }
-    await showDialog<void>("Create Patch from Local Changes", (close) => <PatchBody patch={text} close={close} />, { width: 760 });
+    await showPatchDialog("Create Patch from Local Changes", text);
   };
   const copyPatch = async (list: StatusFile[]) => {
     const text = await patchText(list);
@@ -558,29 +559,5 @@ function CommitOptions({ author, placeholder, signOff, onAuthor, onSignOff }: { 
         Sign-off commit
       </label>
     </div>
-  );
-}
-
-function PatchBody({ patch, close }: { patch: string; close: () => void }) {
-  return (
-    <>
-      <div className="dbody">
-        <textarea className="input" readOnly value={patch} rows={22} style={{ fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "pre", resize: "none" }} />
-      </div>
-      <div className="dfooter">
-        <button
-          className="btn primary"
-          onClick={async () => {
-            await navigator.clipboard.writeText(patch);
-            notify({ type: "success", title: "Patch copied to clipboard" });
-          }}
-        >
-          Copy
-        </button>
-        <button className="btn" onClick={close}>
-          Close
-        </button>
-      </div>
-    </>
   );
 }

@@ -51,17 +51,11 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
     if (!myOnly) return;
     let dead = false;
     repo()
-      .q(["for-each-ref", "--format=%(refname)%1f%(authoremail)", "refs/heads", "refs/remotes"], { allowFail: true })
-      .then((r) => {
-        if (dead) return;
-        const set = new Set<string>();
-        const em = user.email.toLowerCase();
-        for (const l of r.stdout.split("\n")) {
-          const [ref, mail] = l.split("\x1f");
-          if (ref && mail && mail.replace(/[<>]/g, "").toLowerCase() === em) set.add(ref);
-        }
-        setMyRefs(set);
-      });
+      .refAuthors()
+      .then((m) => {
+        if (!dead) setMyRefs(new Set([...m].filter(([, mail]) => mail === user.email.toLowerCase()).map(([ref]) => ref)));
+      })
+      .catch(() => {});
     return () => {
       dead = true;
     };
@@ -336,7 +330,7 @@ export function BranchesPane({ settings, update, onFilter, onNavigate, onHide }:
 async function removeRemotes(names: string[]) {
   if (!(await confirmDialog("Remove Remote", `Remove remote${names.length > 1 ? "s" : ""} ${names.map((n) => `'${n}'`).join(", ")}?`, "Remove"))) return;
   await runTask("Removing remote", async () => {
-    for (const n of names) await repo().run(["remote", "remove", n]);
+    for (const n of names) await repo().removeRemote(n);
   });
 }
 
@@ -345,6 +339,6 @@ async function editRemote(name: string) {
   const url = await inputDialog("Edit Remote", `URL of remote '${name}':`, r?.fetchUrl ?? "");
   if (!url) return;
   await runTask("Updating remote", async () => {
-    await repo().run(["remote", "set-url", name, url.trim()]);
+    await repo().setRemoteUrl(name, url.trim());
   });
 }

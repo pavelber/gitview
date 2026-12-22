@@ -1,13 +1,14 @@
 // High-level Git operations on one repository. Everything goes through the git CLI,
 // like the JetBrains Git integration does.
-import { backend, type ProcResult } from "../backend";
+import { backend, type RunResult } from "../backend";
+import { CancelledError, execGit, GitError, POLL_TIMEOUT, QUERY_TIMEOUT, type RunOptions } from "./exec";
+import { splitRemoteRef } from "./refs";
 import type {
   BlameResult,
   Branch,
   ChangeKind,
   Commit,
   CommitDetails,
-  ConsoleEntry,
   FileChange,
   FileHistoryEntry,
   LogFilter,
@@ -18,37 +19,6 @@ import type {
   Stash,
   StatusFile,
 } from "./types";
-
-export class GitError extends Error {
-  constructor(
-    message: string,
-    public result?: ProcResult,
-    public args?: string[],
-  ) {
-    super(message);
-  }
-}
-
-// ------------------------------------------------------------------ console log
-
-const consoleEntries: ConsoleEntry[] = [];
-let consoleSeq = 0;
-const consoleListeners = new Set<() => void>();
-export const gitConsole = {
-  entries: consoleEntries,
-  subscribe(fn: () => void) {
-    consoleListeners.add(fn);
-    return () => consoleListeners.delete(fn);
-  },
-  clear() {
-    consoleEntries.length = 0;
-    consoleListeners.forEach((f) => f());
-  },
-};
-
-function quoteArg(a: string) {
-  return /[\s"']/.test(a) ? JSON.stringify(a) : a;
-}
 
 // ------------------------------------------------------------------ parsers
 
@@ -222,11 +192,11 @@ export const EMPTY = "<empty>";
 /** Paths are file names, not patterns: "[id].tsx" must not match "i.tsx". */
 const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
 
-export interface RunOptions {
-  input?: string;
-  env?: Record<string, string>;
-  allowFail?: boolean;
-  quiet?: boolean; // don't record in console (read-only polling commands)
+/** The tree object of an empty directory: "before the first commit". */
+export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+export interface CheckoutOptions {
+  force?: boolean;
 }
 
 export class Repo {
@@ -236,7 +206,7 @@ export class Repo {
   ) {}
 
   static async open(path: string): Promise<Repo> {
-    const r = await backend.gitRun(path, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+    const r = await backend.gitRun(path, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { timeoutMs: POLL_TIMEOUT });
     if (r.code !== 0) throw new GitError(r.stderr.trim() || "Not a git repository: " + path);
     const [top, gitDir] = r.stdout.trim().split(/\r?\n/);
     return new Repo(top.replace(/\\/g, "/").replace(/\/$/, ""), gitDir.replace(/\\/g, "/"));
@@ -250,37 +220,25 @@ export class Repo {
     return this.root.split("/").pop() || this.root;
   }
 
-  async run(args: string[], opts: RunOptions = {}): Promise<ProcResult> {
-    const started = Date.now();
-    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", ...args];
-    const env = { GIT_OPTIONAL_LOCKS: opts.quiet ? "0" : "1", ...(opts.env || {}) };
-    let r: ProcResult;
+  // Private on purpose: every git command of the app is a method of this class, where arguments
+  // are checked (assertRef) and options are the same for all callers.
+  private async run(args: string[], opts: RunOptions = {}): Promise<RunResult> {
     try {
-      r = await backend.gitRun(this.root, full, opts.input, env);
-    } catch (e: any) {
-      throw new GitError(String(e?.message || e), undefined, args);
+      return await execGit(this.root, args, opts);
+    } catch (e) {
+      // A stopped commit (a hook was running) leaves its own lock behind.
+      if (e instanceof CancelledError && args[0] === "commit") await backend.removePath(this.gitDir + "/index.lock").catch(() => {});
+      throw e;
     }
-    if (!opts.quiet) {
-      consoleEntries.push({
-        id: ++consoleSeq,
-        time: started,
-        ms: Date.now() - started,
-        cmd: "git " + args.map(quoteArg).join(" "),
-        code: r.code,
-        output: (r.stdout.length < 4000 ? r.stdout : "") + r.stderr,
-      });
-      if (consoleEntries.length > 1000) consoleEntries.splice(0, consoleEntries.length - 1000);
-      consoleListeners.forEach((f) => f());
-    }
-    if (r.code !== 0 && !opts.allowFail) {
-      throw new GitError((r.stderr || r.stdout || `git exited with code ${r.code}`).trim(), r, args);
-    }
-    return r;
   }
 
   /** Read-only command (not shown in console). */
-  q(args: string[], opts: RunOptions = {}) {
-    return this.run(args, { quiet: true, ...opts });
+  private q(args: string[], opts: RunOptions = {}) {
+    return this.run(args, { quiet: true, timeoutMs: QUERY_TIMEOUT, ...opts });
+  }
+
+  static clone(parent: string, url: string, name: string) {
+    return execGit(parent, ["clone", "--", url, name], { allowFail: true });
   }
 
   // ---------------------------------------------------------------- status
@@ -294,8 +252,14 @@ export class Repo {
     return null;
   }
 
+  /** Did git put uncommitted changes aside until the merge or rebase in progress ends? */
+  async hasAutostash(): Promise<boolean> {
+    const found = await Promise.all(["MERGE_AUTOSTASH", "rebase-merge/autostash", "rebase-apply/autostash"].map((p) => backend.readTextFile(this.gitDir + "/" + p)));
+    return found.some((f) => f.exists);
+  }
+
   async status(): Promise<RepoStatus> {
-    const r = await this.q(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]);
+    const r = await this.q(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"], { timeoutMs: POLL_TIMEOUT });
     const s = parseStatus(r.stdout);
     return { ...s, operation: await this.operation() };
   }
@@ -331,6 +295,26 @@ export class Repo {
       }
     }
     return commits;
+  }
+
+  /** Commits of HEAD, newest first; children always before their parents. */
+  async headOrder(): Promise<string[]> {
+    return (await this.q(["rev-list", "--topo-order", "--max-count=50000", "HEAD"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+  }
+
+  async countBetween(exclude: string, include: string): Promise<number> {
+    return Number((await this.q(["rev-list", "--count", `${assertRef(exclude)}..${assertRef(include)}`, "--"])).stdout.trim()) || 0;
+  }
+
+  /** Subjects of the last HEAD movements ("checkout: moving from a to b"). */
+  async headMoves(max = 400): Promise<string[]> {
+    return (await this.q(["reflog", "-n", String(max), "--format=%gs"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+  }
+
+  /** A readable name for a commit ("main~2"), if some ref leads to it. */
+  async nameRev(hash: string): Promise<string | null> {
+    const r = await this.q(["name-rev", "--name-only", "--no-undefined", assertRef(hash)], { allowFail: true });
+    return r.code === 0 ? r.stdout.trim() : null;
   }
 
   /** Hashes reachable from HEAD (for "current branch" highlighting). Capped for huge repos. */
@@ -448,6 +432,20 @@ export class Repo {
     return r.code === 0 ? r.stdout.trim() : null;
   }
 
+  async isValidBranchName(name: string): Promise<boolean> {
+    return !name.startsWith("-") && (await this.q(["check-ref-format", "--branch", name], { allowFail: true })).code === 0;
+  }
+
+  async isValidTagName(name: string): Promise<boolean> {
+    return !name.startsWith("-") && (await this.q(["check-ref-format", "refs/tags/" + name], { allowFail: true })).code === 0;
+  }
+
+  /** Full ref name -> e-mail of the last commit's author, lower case. */
+  async refAuthors(): Promise<Map<string, string>> {
+    const r = await this.q(["for-each-ref", "--format=%(refname)%1f%(authoremail)", "refs/heads", "refs/remotes"], { allowFail: true });
+    return new Map(r.stdout.split("\n").filter(Boolean).map((l) => l.split(SEP)).map(([ref, mail]) => [ref, (mail ?? "").replace(/[<>]/g, "").toLowerCase()]));
+  }
+
   async currentUser(): Promise<{ name: string; email: string }> {
     const n = await this.q(["config", "user.name"], { allowFail: true });
     const e = await this.q(["config", "user.email"], { allowFail: true });
@@ -464,9 +462,10 @@ export class Repo {
 
   // ---------------------------------------------------------------- branches / remotes / tags
 
-  async branches(): Promise<Branch[]> {
+  async branches(remotes?: Remote[]): Promise<Branch[]> {
+    const remoteNames = (remotes ?? (await this.remotes())).map((r) => r.name);
     const fmt = "%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:unix)%1f%(HEAD)";
-    const r = await this.q(["for-each-ref", `--format=${fmt}`, "refs/heads", "refs/remotes", "refs/tags"]);
+    const r = await this.q(["for-each-ref", `--format=${fmt}`, "refs/heads", "refs/remotes", "refs/tags"], { timeoutMs: POLL_TIMEOUT });
     const out: Branch[] = [];
     for (const line of r.stdout.split("\n")) {
       if (!line) continue;
@@ -479,7 +478,7 @@ export class Repo {
       } else if (ref.startsWith("refs/remotes/")) {
         type = "remote";
         name = ref.slice(13);
-        remote = name.split("/")[0];
+        remote = splitRemoteRef(name, remoteNames).remote;
       } else {
         type = "tag";
         name = ref.slice(10);
@@ -504,7 +503,7 @@ export class Repo {
   }
 
   async remotes(): Promise<Remote[]> {
-    const r = await this.q(["remote", "-v"], { allowFail: true });
+    const r = await this.q(["remote", "-v"], { allowFail: true, timeoutMs: POLL_TIMEOUT });
     const map = new Map<string, Remote>();
     for (const line of r.stdout.split("\n")) {
       const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)/.exec(line);
@@ -517,27 +516,73 @@ export class Repo {
     return [...map.values()];
   }
 
-  checkout(ref: string, opts: { force?: boolean } = {}) {
-    return this.run(["checkout", ...(opts.force ? ["--force"] : []), assertRef(ref), "--"]);
+  addRemote(name: string, url: string) {
+    return this.run(["remote", "add", "--", name, url]);
   }
 
-  createBranch(name: string, from: string | null, checkout: boolean, overwrite = false) {
-    assertRef(name, "branch name");
-    if (checkout) return this.run(["checkout", overwrite ? "-B" : "-b", name, ...(from ? [assertRef(from)] : [])]);
-    return this.run(["branch", ...(overwrite ? ["-f"] : []), name, ...(from ? [assertRef(from)] : [])]);
+  removeRemote(name: string) {
+    return this.run(["remote", "remove", "--", name]);
+  }
+
+  setRemoteUrl(name: string, url: string) {
+    return this.run(["remote", "set-url", "--", name, url]);
+  }
+
+  checkout(ref: string, o: CheckoutOptions = {}) {
+    return this.run(["checkout", ...(o.force ? ["--force"] : []), assertRef(ref), "--"]);
+  }
+
+  checkoutDetached(rev: string, o: CheckoutOptions = {}) {
+    return this.run(["checkout", ...(o.force ? ["--force"] : []), "--detach", assertRef(rev), "--"]);
+  }
+
+  /** Create a branch and check it out; `track`: `from` becomes its upstream. */
+  checkoutNewBranch(name: string, from: string | null, o: CheckoutOptions & { overwrite?: boolean; track?: boolean } = {}) {
+    return this.run([
+      "checkout",
+      ...(o.force ? ["--force"] : []),
+      o.overwrite ? "-B" : "-b",
+      assertRef(name, "branch name"),
+      ...(o.track ? ["--track"] : []),
+      ...(from ? [assertRef(from)] : []),
+      "--",
+    ]);
+  }
+
+  createBranch(name: string, from: string | null, overwrite = false) {
+    return this.run(["branch", ...(overwrite ? ["-f"] : []), assertRef(name, "branch name"), ...(from ? [assertRef(from)] : [])]);
   }
 
   renameBranch(oldName: string, newName: string) {
     return this.run(["branch", "-m", assertRef(oldName), assertRef(newName, "branch name")]);
   }
 
-  deleteRemoteBranch(remoteBranch: string) {
-    const [remote, ...rest] = remoteBranch.split("/");
-    return this.run(["push", assertRef(remote), "--delete", assertRef(rest.join("/"))]);
+  deleteBranch(name: string, force = false) {
+    return this.run(["branch", force ? "-D" : "-d", assertRef(name)], { allowFail: true });
   }
 
-  deleteTag(name: string) {
-    return this.run(["tag", "-d", assertRef(name)]);
+  deleteRemoteBranch(remote: string, branch: string) {
+    return this.run(["push", assertRef(remote), "--delete", assertRef(branch)]);
+  }
+
+  /** Update a branch that is not checked out from its remote; fails unless it is a fast-forward. */
+  fastForward(local: string, remote: string, branch: string) {
+    return this.run(["fetch", assertRef(remote), `${assertRef(branch)}:${assertRef(local)}`], { allowFail: true });
+  }
+
+  createTag(o: { name: string; rev: string; message?: string; force?: boolean }) {
+    return this.run(["tag", ...(o.force ? ["-f"] : []), ...(o.message ? ["-a", "-m", o.message] : []), assertRef(o.name, "tag name"), assertRef(o.rev)]);
+  }
+
+  /** Deletes a tag; the result restores it (`restoreTag`). */
+  async deleteTag(name: string): Promise<string> {
+    const obj = (await this.q(["rev-parse", "--verify", "refs/tags/" + name])).stdout.trim();
+    await this.run(["tag", "-d", assertRef(name)]);
+    return obj;
+  }
+
+  restoreTag(name: string, obj: string) {
+    return this.run(["update-ref", "refs/tags/" + name, assertRef(obj)]);
   }
 
   // ---------------------------------------------------------------- merge / rebase / cherry-pick
@@ -569,6 +614,30 @@ export class Repo {
     });
   }
 
+  rebase(onto: string) {
+    return this.run(["rebase", "--autostash", assertRef(onto)], { allowFail: true, env: { GIT_EDITOR: "true" } });
+  }
+
+  merge(ref: string, o: { noFf?: boolean; ffOnly?: boolean; squash?: boolean; noCommit?: boolean; message?: string } = {}) {
+    const args = ["merge", "--autostash"];
+    if (o.noFf) args.push("--no-ff");
+    if (o.ffOnly) args.push("--ff-only");
+    if (o.squash) args.push("--squash");
+    if (o.noCommit) args.push("--no-commit");
+    if (o.message) args.push("-m", o.message);
+    else args.push("--no-edit");
+    return this.run([...args, assertRef(ref)], { allowFail: true, env: { GIT_EDITOR: "true" } });
+  }
+
+  /** Commit what is staged as "fixup!"/"squash!" of `hash`, to be folded in by `autosquash`. */
+  commitFor(kind: "fixup" | "squash", hash: string) {
+    return this.run(["commit", "--no-edit", `--${kind}=${assertRef(hash)}`], { env: { GIT_EDITOR: "true" } });
+  }
+
+  autosquash(base: string | null) {
+    return this.run(["rebase", "-i", "--autosquash", "--autostash", base ? assertRef(base) : "--root"], { allowFail: true, env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" } });
+  }
+
   cherryPick(hashes: string[]) {
     return this.run(["cherry-pick", ...hashes.map((h) => assertRef(h))], { allowFail: true });
   }
@@ -579,6 +648,11 @@ export class Repo {
 
   reset(rev: string, mode: "soft" | "mixed" | "hard" | "keep") {
     return this.run(["reset", `--${mode}`, assertRef(rev), "--"]);
+  }
+
+  /** Undo the very first commit: the branch has no commits again, its files stay staged. */
+  undoRootCommit() {
+    return this.run(["update-ref", "-d", "HEAD"]);
   }
 
   /** Continue / abort the operation in progress. */
@@ -592,14 +666,25 @@ export class Repo {
     return this.run(["fetch", "--prune", ...(remote ? [assertRef(remote)] : ["--all"])], { allowFail: true });
   }
 
-  pull(opts: { rebase?: boolean; ffOnly?: boolean; remote?: string; branch?: string } = {}) {
-    const args = ["pull", "--no-edit"];
-    if (opts.rebase) args.push("--rebase");
-    else args.push("--no-rebase");
-    if (opts.ffOnly) args.push("--ff-only");
-    if (opts.remote) args.push(assertRef(opts.remote));
-    if (opts.branch) args.push(assertRef(opts.branch));
+  pull(o: { remote?: string; branch?: string; rebase?: boolean; ffOnly?: boolean; noFf?: boolean; squash?: boolean; noCommit?: boolean; autostash?: boolean } = {}) {
+    const args = ["pull", "--no-edit", o.rebase ? "--rebase" : "--no-rebase"];
+    if (o.autostash) args.push("--autostash");
+    if (o.ffOnly) args.push("--ff-only");
+    if (o.noFf) args.push("--no-ff");
+    if (o.squash) args.push("--squash");
+    if (o.noCommit) args.push("--no-commit");
+    if (o.remote) args.push(assertRef(o.remote));
+    if (o.branch) args.push(assertRef(o.branch));
     return this.run(args, { allowFail: true, env: { GIT_EDITOR: "true" } });
+  }
+
+  pushTag(remote: string, name: string) {
+    return this.run(["push", assertRef(remote), "refs/tags/" + name]);
+  }
+
+  /** Push one commit (and its history) to a remote branch, without force. */
+  pushCommit(remote: string, hash: string, branch: string) {
+    return this.run(["push", assertRef(remote), `${assertRef(hash)}:refs/heads/${assertRef(branch)}`]);
   }
 
   push(opts: { remote: string; source: string; target: string; setUpstream?: boolean; force?: boolean; tags?: boolean }) {
@@ -642,6 +727,11 @@ export class Repo {
     // git commits a merge or cherry-pick only as a whole (see `wholeCommitExtras`)
     if (/cannot do a partial commit during/.test(r.stderr)) return this.run(args, { input: message });
     throw new GitError((r.stderr || r.stdout).trim(), r, args);
+  }
+
+  /** Change only the message of the last commit. */
+  amendMessage(message: string) {
+    return this.run(["commit", "--amend", "--only", "--allow-empty", "-F", "-"], { input: message });
   }
 
   /** Staged files that a commit of `paths` will contain too, because git cannot commit part of a merge. */
@@ -696,10 +786,10 @@ export class Repo {
   async acceptSide(paths: string[], side: "ours" | "theirs") {
     for (const p of paths) {
       const v = await this.fileAt(side === "ours" ? ":2" : ":3", p);
-      if (!v.exists) await this.run(["rm", "--quiet", "--", p], { allowFail: true });
+      if (!v.exists) await this.run(["rm", "--quiet", "--", p], { allowFail: true, env: LITERAL });
       else {
-        await this.run(["checkout", `--${side}`, "--", p]);
-        await this.run(["add", "--", p]);
+        await this.run(["checkout", `--${side}`, "--", p], { env: LITERAL });
+        await this.run(["add", "--", p], { env: LITERAL });
       }
     }
   }
@@ -712,7 +802,7 @@ export class Repo {
   // ---------------------------------------------------------------- stash
 
   async stashes(): Promise<Stash[]> {
-    const r = await this.q(["stash", "list", "--format=%gd%x1f%H%x1f%at%x1f%gs"], { allowFail: true });
+    const r = await this.q(["stash", "list", "--format=%gd%x1f%H%x1f%at%x1f%gs"], { allowFail: true, timeoutMs: POLL_TIMEOUT });
     return r.stdout
       .split("\n")
       .filter(Boolean)
@@ -769,6 +859,22 @@ export class Repo {
 
   async diffPatch(paths: string[]): Promise<string> {
     return (await this.q(["diff", "HEAD", "--", ...paths], { env: LITERAL })).stdout;
+  }
+
+  /** Changes of `paths` (all files when omitted) between two revisions as a patch git can apply. */
+  async patchBetween(a: string | null, b: string, paths: string[] = []): Promise<string> {
+    return (await this.q(["diff", "--binary", "-M", a ? assertRef(a) : EMPTY_TREE, assertRef(b), "--", ...paths], { env: LITERAL })).stdout;
+  }
+
+  /** Apply a patch to the working tree; `threeWay` may leave conflict markers. */
+  applyPatch(patch: string, o: { reverse?: boolean; threeWay?: boolean } = {}) {
+    return this.run(["apply", "--whitespace=nowarn", ...(o.reverse ? ["-R"] : []), ...(o.threeWay ? ["--3way"] : []), "-"], { input: patch, allowFail: true });
+  }
+
+  /** Ignored files; whole ignored directories end with "/". */
+  async ignoredPaths(): Promise<string[]> {
+    const r = await this.q(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { allowFail: true });
+    return r.stdout.split("\0").filter(Boolean);
   }
 
   async isPushed(hash: string): Promise<boolean> {

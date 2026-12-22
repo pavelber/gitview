@@ -18,7 +18,7 @@ test("branches and tags named like files or folders", async () => {
   await t.repo.reset(head, "hard");
   await t.repo.checkout("docs");
   assert.equal((await t.repo.status()).branch, "docs");
-  await t.repo.run(["checkout", "--detach", "a.txt", "--"]);
+  await t.repo.checkoutDetached("a.txt");
   assert.equal((await t.repo.status()).branch, null);
 });
 

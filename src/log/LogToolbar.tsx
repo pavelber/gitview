@@ -1,5 +1,7 @@
 // Log toolbar: text search, filter chips (Branch/User/Date/Paths), refresh, cherry-pick, view options, go to.
 import { withKeys } from "../system/keys";
+import { clickable, option } from "../ui/a11y";
+import { DialogFooter } from "../ui/DialogFooter";
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { showDialog, showMenu, showPopup, type MenuItem } from "../ui/overlays";
@@ -139,10 +141,10 @@ export function LogToolbar({ filter, setFilter, settings, update, onRefresh, che
             e.stopPropagation();
           }}
         />
-        <span className={"opt" + (filter.matchCase ? " on" : "")} title="Match Case" onClick={() => apply({ matchCase: !filter.matchCase })}>
+        <span className={"opt" + (filter.matchCase ? " on" : "")} title="Match Case" {...clickable(() => apply({ matchCase: !filter.matchCase }))} aria-pressed={!!filter.matchCase}>
           Cc
         </span>
-        <span className={"opt" + (filter.regex ? " on" : "")} title="Regex" onClick={() => apply({ regex: !filter.regex })}>
+        <span className={"opt" + (filter.regex ? " on" : "")} title="Regex" {...clickable(() => apply({ regex: !filter.regex }))} aria-pressed={!!filter.regex}>
           .*
         </span>
       </div>
@@ -225,10 +227,10 @@ function Picker({ placeholder, options, onPick }: { placeholder: string; options
           e.preventDefault();
         }}
       />
-      <div className="log-picker-list">
+      <div className="log-picker-list" role="listbox" aria-label={placeholder}>
         {opts == null && <div className="empty-text">Loading...</div>}
         {list.map((o, i) => (
-          <div key={o.value + i} className={"log-picker-item" + (i === hl ? " hl" : "")} onMouseEnter={() => setHl(i)} onClick={() => onPick(o)}>
+          <div key={o.value + i} {...option(i === hl)} className={"log-picker-item" + (i === hl ? " hl" : "")} onMouseEnter={() => setHl(i)} onClick={() => onPick(o)}>
             <span>{o.label}</span>
             {o.hint && <span className="log-dim">{o.hint}</span>}
           </div>
@@ -255,14 +257,7 @@ function DateDialog({ close, from, to }: { close: (v?: { from: string; to: strin
           <input type="date" className="input" value={t} onChange={(e) => setT(e.target.value)} />
         </label>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" onClick={() => close({ from: f, to: t })}>
-          OK
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter onOk={() => close({ from: f, to: t })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -310,14 +305,7 @@ function PathsDialog({ close, initial }: { close: (v?: string[]) => void; initia
           <textarea className="input" rows={3} value={paths.join("\n")} onChange={(e) => setPaths(e.target.value.split("\n").map((s) => s.trim()).filter(Boolean))} />
         </label>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" onClick={() => close(paths)}>
-          OK
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter onOk={() => close(paths)} onCancel={() => close(undefined)} />
     </>
   );
 }

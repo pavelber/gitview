@@ -1,6 +1,7 @@
 // JetBrains "Branches" popup (VCS widget / Ctrl+Shift+`): search field, top actions,
 // Recent / Local / Remote / Tags sections, and a per-branch submenu.
 import { keyLabel } from "../system/keys";
+import { option } from "../ui/a11y";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { showPopup, showMenu, type MenuItem } from "../ui/overlays";
 import { Icon } from "../ui/Icon";
@@ -69,10 +70,10 @@ function BranchesPopup({ close, height }: { close: () => void; height: number })
   useEffect(() => {
     let dead = false;
     repo()
-      .q(["reflog", "-n", "400", "--format=%gs"], { allowFail: true })
-      .then((r) => {
+      .headMoves()
+      .then((moves) => {
         const seen: string[] = [];
-        for (const l of r.stdout.split("\n")) {
+        for (const l of moves) {
           const m = /^checkout: moving from (.+) to (.+)$/.exec(l);
           if (!m) continue;
           for (const n of [m[2], m[1]]) if (!seen.includes(n)) seen.push(n);
@@ -233,12 +234,12 @@ function BranchesPopup({ close, height }: { close: () => void; height: number })
     <div className="bpop" style={{ width: POPUP_W, height }} onKeyDown={onKeyDown}>
       <div className="bsearch">
         <Icon name="search" />
-        <input ref={inputRef} autoFocus className="bsearch-input" placeholder="Search" value={query} onChange={(e) => { setQuery(e.target.value); setHl(-1); }} />
+        <input ref={inputRef} autoFocus role="combobox" aria-expanded aria-controls="branches-list" aria-activedescendant={cur >= 0 ? `branches-${cur}` : undefined} className="bsearch-input" placeholder="Search" value={query} onChange={(e) => { setQuery(e.target.value); setHl(-1); }} />
         <button className="tbtn" title="Fetch" onClick={fetchAll}>
           <Icon name="fetch" />
         </button>
       </div>
-      <div className="blist" ref={listRef}>
+      <div className="blist" ref={listRef} role="listbox" aria-label="Branches and actions" id="branches-list">
         {rows.map((r, i) => {
           if (r.k === "sep") return <div key={i} className="bsep" />;
           if (r.k === "header") return <div key={i} className="bhead">{r.text}</div>;
@@ -250,7 +251,7 @@ function BranchesPopup({ close, height }: { close: () => void; height: number })
             );
           if (r.k === "action")
             return (
-              <div key={i} data-i={i} className={"brow" + (cur === i ? " hl" : "")} onMouseMove={() => cur !== i && setHl(i)} onClick={() => activate(i)}>
+              <div key={i} data-i={i} id={`branches-${i}`} {...option(cur === i)} className={"brow" + (cur === i ? " hl" : "")} onMouseMove={() => cur !== i && setHl(i)} onClick={() => activate(i)}>
                 <span className="bicon">{r.icon && <Icon name={r.icon} />}</span>
                 <span className="grow ellipsis">{r.text}</span>
                 {r.shortcut && <span className="dim">{keyLabel(r.shortcut)}</span>}
@@ -262,6 +263,8 @@ function BranchesPopup({ close, height }: { close: () => void; height: number })
             <div
               key={i}
               data-i={i}
+              id={`branches-${i}`}
+              {...option(cur === i)}
               className={"brow" + (cur === i ? " hl" : "") + (b.current ? " current" : "")}
               style={{ paddingLeft: 10 + r.indent * 18 }}
               onMouseEnter={(e) => {

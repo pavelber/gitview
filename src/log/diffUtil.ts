@@ -4,7 +4,6 @@ import type { FileChange } from "../git/types";
 import type { DiffRequest } from "../workbench";
 import { repo, runTask } from "../store";
 import { notify } from "../ui/overlays";
-import { EMPTY_TREE } from "./common";
 
 const lbl = (rev: string) => (rev === EMPTY || rev === WORKING ? undefined : rev.slice(0, 8));
 
@@ -37,16 +36,15 @@ export async function applyChanges(files: FileChange[], leftRev: string | undefi
   const title = reverse ? "Reverting selected changes" : "Cherry-picking selected changes";
   await runTask(title, async () => {
     const r = repo();
-    const patch = (await r.q(["diff", "--binary", "-M", leftRev ?? EMPTY_TREE, rightRev, "--", ...paths])).stdout;
+    const patch = await r.patchBetween(leftRev ?? null, rightRev, paths);
     if (!patch.trim()) {
       notify({ type: "info", title: "Nothing to apply" });
       return;
     }
-    const args = ["apply", "--whitespace=nowarn", ...(reverse ? ["-R"] : [])];
-    const res = await r.run([...args, "-"], { input: patch, allowFail: true });
+    const res = await r.applyPatch(patch, { reverse });
     if (res.code !== 0) {
       // fall back to a 3-way apply that can leave conflict markers
-      const res2 = await r.run([...args, "--3way", "-"], { input: patch, allowFail: true });
+      const res2 = await r.applyPatch(patch, { reverse, threeWay: true });
       if (res2.code !== 0) {
         notify({ type: "error", title: reverse ? "Revert failed" : "Cherry-pick failed", message: (res2.stderr || res.stderr).trim() });
         return;

@@ -50,7 +50,7 @@ export function CommitDetails({ commits, onGoto }: Props) {
     <div className="log-details selectable">
       <div className="log-msg">{c.body}</div>
       <div className="log-meta">
-        <span
+        <button
           className="link mono"
           title="Click to copy the full hash"
           onClick={() => {
@@ -60,7 +60,7 @@ export function CommitDetails({ commits, onGoto }: Props) {
           }}
         >
           {c.hash.slice(0, 8)}
-        </span>
+        </button>
         {copied && <span className="log-dim"> (copied)</span>}
         <span> {c.author}</span>
         {c.email && <span className="log-dim"> &lt;{c.email}&gt;</span>}
@@ -78,9 +78,9 @@ export function CommitDetails({ commits, onGoto }: Props) {
           {c.parents.map((p, i) => (
             <span key={p}>
               {i > 0 && ", "}
-              <span className="link mono" onClick={() => onGoto(p)}>
+              <button className="link mono" onClick={() => onGoto(p)}>
                 {p.slice(0, 8)}
-              </span>
+              </button>
             </span>
           ))}
         </div>
@@ -96,9 +96,9 @@ export function CommitDetails({ commits, onGoto }: Props) {
             {!all && branches.length > 6 && (
               <>
                 {", "}
-                <span className="link" onClick={() => setAll(true)}>
+                <button className="link" onClick={() => setAll(true)}>
                   Show All
-                </span>
+                </button>
               </>
             )}
           </>

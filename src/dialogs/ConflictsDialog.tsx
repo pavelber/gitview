@@ -1,5 +1,7 @@
 // JetBrains "Conflicts" dialog (MultipleFileMergeDialog): files merged with conflicts.
-import { isKey, isMod } from "../system/keys";
+import { DialogFooter } from "../ui/DialogFooter";
+import { option } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
 import React, { useEffect, useRef, useState } from "react";
 import { repo, useApp, refreshAll, getState, runTask } from "../store";
 import type { StatusFile } from "../git/types";
@@ -51,7 +53,6 @@ function ConflictsBody({ close }: { close: () => void }) {
   const [sel, setSel] = useState<string[]>([]);
   const [groupDir, setGroupDir] = useState(false);
   const [busy, setBusy] = useState(false);
-  const anchor = useRef(-1);
   const had = useRef(files.length > 0);
   const reversed = status?.operation === "rebase";
 
@@ -88,25 +89,12 @@ function ConflictsBody({ close }: { close: () => void }) {
     close();
   };
 
-  const click = (e: React.MouseEvent, i: number) => {
-    const p = files[i].path;
-    if (isMod(e)) setSel(sel.includes(p) ? sel.filter((x) => x !== p) : [...sel, p]);
-    else if (e.shiftKey && anchor.current >= 0) {
-      const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
-      setSel(files.slice(a, b + 1).map((f) => f.path));
-    } else {
-      setSel([p]);
-      anchor.current = i;
-    }
-  };
+  const nav = useSimpleListNav(files.map((f) => f.path), sel, setSel);
   const onKey = (e: React.KeyboardEvent) => {
-    const cur = files.findIndex((f) => f.path === sel[sel.length - 1]);
-    if (e.key === "ArrowDown" && cur < files.length - 1) setSel([files[cur + 1].path]);
-    else if (e.key === "ArrowUp" && cur > 0) setSel([files[cur - 1].path]);
-    else if (isKey(e, "Ctrl+A")) setSel(files.map((f) => f.path));
-    else if (e.key === "Enter") merge();
-    else return;
-    e.preventDefault();
+    if (e.key === "Enter") {
+      merge();
+      e.preventDefault();
+    } else if (!nav.key(e)) return;
     e.stopPropagation();
   };
 
@@ -122,11 +110,11 @@ function ConflictsBody({ close }: { close: () => void }) {
               <span className="c-side">Yours</span>
               <span className="c-side">Theirs</span>
             </div>
-            <div className="list" tabIndex={0} onKeyDown={onKey}>
+            <div className="list" tabIndex={0} role="listbox" aria-label="Files with conflicts" aria-multiselectable onKeyDown={onKey}>
               {files.map((f, i) => {
                 const [y, t] = conflictSides(f);
                 return (
-                  <div key={f.path} className={"trow" + (sel.includes(f.path) ? " sel" : "")} onMouseDown={(e) => click(e, i)} onDoubleClick={merge}>
+                  <div key={f.path} className={"trow" + (sel.includes(f.path) ? " sel" : "")} {...option(sel.includes(f.path))} onMouseDown={(e) => nav.mouseDown(e, i)} onDoubleClick={merge}>
                     <span className="icon"><Icon name={fileIcon(f.path)} /></span>
                     <span className="c-name ellipsis st-conflict" title={f.path}>{name(f.path)}</span>
                     {groupDir && <span className="dim ellipsis" style={{ flex: "none" }}>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</span>}
@@ -149,9 +137,7 @@ function ConflictsBody({ close }: { close: () => void }) {
           <button className="btn primary" disabled={sel.length !== 1 || busy} onClick={merge}>Merge...</button>
         </div>
       </div>
-      <div className="dfooter">
-        <button className="btn" onClick={close}>Close</button>
-      </div>
+      <DialogFooter cancel="Close" onCancel={close} />
     </>
   );
 }

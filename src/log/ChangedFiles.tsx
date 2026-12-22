@@ -10,7 +10,8 @@ import { actions } from "../actions/gitActions";
 import { openDiff, openFile, openFileRevision } from "../workbench";
 import { WORKING } from "../git/repo";
 import type { Commit, FileChange } from "../git/types";
-import { EMPTY_TREE, copyText, type LogSettings } from "./common";
+import { EMPTY_TREE } from "../git/repo";
+import { copyText, type LogSettings } from "./common";
 import { applyChanges, buildChain, compareWithLocalChain } from "./diffUtil";
 import { plural } from "../util/format";
 
@@ -107,7 +108,7 @@ export function ChangedFiles({ commits, settings, update, paths }: Props) {
   const patch = async () => {
     if (!right || !selFiles.length) return;
     const ps = [...new Set(selFiles.flatMap((f) => (f.orig ? [f.path, f.orig] : [f.path])))];
-    const text = (await repo().q(["diff", "--binary", "-M", left ?? EMPTY_TREE, right, "--", ...ps])).stdout;
+    const text = await repo().patchBetween(left ?? null, right, ps);
     copyText(text);
     notify({ type: "info", title: "Patch copied to clipboard", message: plural(selFiles.length, "file") });
   };

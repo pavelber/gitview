@@ -1,6 +1,8 @@
 // File History tab (JetBrains "Show History"): commit table following renames + diff preview + details.
-import { isKey, isMod, withKeys } from "../system/keys";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isKey, withKeys } from "../system/keys";
+import { CommitList } from "../ui/CommitList";
+import { DialogFooter } from "../ui/DialogFooter";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { repo, useApp } from "../store";
 import { EMPTY, WORKING } from "../git/repo";
 import type { Commit, CommitDetails, FileChange, FileHistoryEntry } from "../git/types";
@@ -12,144 +14,7 @@ import { Icon } from "../ui/Icon";
 import { Tree } from "../ui/Tree";
 import { buildChangesNodes } from "../ui/ChangesTree";
 import { showContextMenu, showMenu, showDialog, type MenuItem } from "../ui/overlays";
-import { formatLogDate, formatDate, shortHash } from "../util/format";
-
-// ------------------------------------------------------------------ shared commit table
-
-const ROW_H = 22;
-
-/** Virtualized commit table (Subject | Author | Date | Hash) with multi-select. Also used by Compare views. */
-export function CommitTable({
-  rows,
-  selected,
-  onSelect,
-  onOpen,
-  onContext,
-  onKeyDown,
-  emptyText,
-  hideHash,
-}: {
-  rows: Commit[];
-  selected: string[];
-  onSelect: (hashes: string[]) => void;
-  onOpen?: (c: Commit) => void;
-  onContext?: (e: React.MouseEvent, hashes: string[]) => void;
-  onKeyDown?: (e: React.KeyboardEvent) => void;
-  emptyText?: string;
-  hideHash?: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 300 });
-  const anchor = useRef<number>(-1);
-  useEffect(() => {
-    const el = ref.current!;
-    const ro = new ResizeObserver(() => setView((v) => ({ ...v, height: el.clientHeight })));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const idxOf = (h: string) => rows.findIndex((r) => r.hash === h);
-  const ensure = (i: number) => {
-    const el = ref.current!;
-    const top = i * ROW_H;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
-  };
-  const click = (e: React.MouseEvent, i: number) => {
-    const h = rows[i].hash;
-    if (isMod(e)) onSelect(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h]);
-    else if (e.shiftKey && anchor.current >= 0) {
-      const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
-      onSelect(rows.slice(a, b + 1).map((r) => r.hash));
-    } else {
-      onSelect([h]);
-      anchor.current = i;
-    }
-  };
-  const key = (e: React.KeyboardEvent) => {
-    onKeyDown?.(e);
-    if (e.defaultPrevented) return;
-    const cur = idxOf(selected[selected.length - 1]);
-    const go = (i: number) => {
-      i = Math.max(0, Math.min(rows.length - 1, i));
-      if (!rows[i]) return;
-      if (e.shiftKey && anchor.current >= 0) {
-        const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
-        onSelect(rows.slice(a, b + 1).map((r) => r.hash));
-      } else {
-        onSelect([rows[i].hash]);
-        anchor.current = i;
-      }
-      ensure(i);
-    };
-    if (e.key === "ArrowDown") go(cur + 1);
-    else if (e.key === "ArrowUp") go(cur < 0 ? 0 : cur - 1);
-    else if (e.key === "Home") go(0);
-    else if (e.key === "End") go(rows.length - 1);
-    else if (e.key === "PageDown") go(cur + 10);
-    else if (e.key === "PageUp") go(cur - 10);
-    else if (e.key === "Enter" && cur >= 0) onOpen?.(rows[cur]);
-    else if (isKey(e, "Ctrl+A")) onSelect(rows.map((r) => r.hash));
-    else return;
-    e.preventDefault();
-  };
-  const first = Math.max(0, Math.floor(view.top / ROW_H) - 5);
-  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW_H) + 5);
-  return (
-    <div className="ctable col" style={{ height: "100%" }}>
-      <div className="ctable-head">
-        <span className="c-subject">Subject</span>
-        <span className="c-author">Author</span>
-        <span className="c-date">Date</span>
-        {!hideHash && <span className="c-hash">Hash</span>}
-      </div>
-      <div
-        ref={ref}
-        className="list"
-        tabIndex={0}
-        onKeyDown={key}
-        onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}
-      >
-        {rows.length === 0 && emptyText && <div className="empty-text">{emptyText}</div>}
-        <div style={{ height: rows.length * ROW_H, position: "relative" }}>
-          {rows.slice(first, last).map((c, k) => {
-            const i = first + k;
-            const sel = selected.includes(c.hash);
-            return (
-              <div
-                key={c.hash}
-                className={"trow ctrow" + (sel ? " sel" : "")}
-                style={{ position: "absolute", top: i * ROW_H, left: 0, right: 0, height: ROW_H }}
-                onMouseDown={(e) => {
-                  if (e.button === 0) click(e, i);
-                  else if (e.button === 2 && !sel) {
-                    onSelect([c.hash]);
-                    anchor.current = i;
-                  }
-                }}
-                onDoubleClick={() => onOpen?.(c)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onContext?.(e, sel ? selected : [c.hash]);
-                }}
-              >
-                <span className="c-subject ellipsis" title={c.subject}>
-                  {c.refs.filter((r) => r.type !== "head").map((r) => (
-                    <span key={r.type + r.name} className={"refchip ref-" + r.type}>{r.name}</span>
-                  ))}
-                  {c.subject}
-                </span>
-                <span className="c-author ellipsis">{c.author}</span>
-                <span className="c-date ellipsis">{formatLogDate(c.time)}</span>
-                {!hideHash && <span className="c-hash ellipsis">{shortHash(c.hash)}</span>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
+import { formatDate, shortHash } from "../util/format";
 
 // ------------------------------------------------------------------ helpers
 
@@ -201,9 +66,7 @@ export async function showAffectedFiles(c: Commit) {
             }}
           />
         </div>
-        <div className="dfooter">
-          <button className="btn primary" onClick={() => close()}>Close</button>
-        </div>
+        <DialogFooter ok="Close" onOk={() => close()} />
       </>
     ),
     { width: 560 },
@@ -316,7 +179,7 @@ function FileHistory({ path, tabId }: { path: string; tabId: string }) {
   };
 
   const table = (
-    <CommitTable
+    <CommitList
       rows={rows}
       selected={selected}
       onSelect={setSelected}

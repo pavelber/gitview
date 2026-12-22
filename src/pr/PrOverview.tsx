@@ -1,6 +1,7 @@
 // Pull request Overview editor tab: description, timeline (commits, comments, reviews with their
 // code threads), and a sidebar with reviewers, checks, labels and changed files.
 import React from "react";
+import { clickable } from "../ui/a11y";
 import type { GhRepo, GhReview } from "../github/api";
 import { usePr, StateBadge, LabelChip, PrIcon } from "./common";
 import { Avatar, GhHtml, ThreadView, relTime } from "./ThreadView";
@@ -50,7 +51,7 @@ function timeline(d: PrData): Item[] {
   }
   flush();
   out.push(...others.slice(oi));
-  if (d.pr.merged_at) out.push({ t: "event", at: d.pr.merged_at, id: "merged", text: <>merged by <b>{d.pr.merged_by?.login}</b> into <span className="pr-branch">{d.pr.base.ref}</span></>, color: "#a77bea" });
+  if (d.pr.merged_at) out.push({ t: "event", at: d.pr.merged_at, id: "merged", text: <>merged by <b>{d.pr.merged_by?.login}</b> into <span className="pr-branch">{d.pr.base.ref}</span></>, color: "var(--ai)" });
   else if (d.pr.closed_at) out.push({ t: "event", at: d.pr.closed_at, id: "closed", text: <>closed</>, color: "#db5c5c" });
   return out;
 }
@@ -91,9 +92,9 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
             <span className="pr-branch">{pr.head.ref}</span>
           </span>
           <span className="grow" />
-          <span className="link" onClick={() => backend.openUrl(pr.html_url)}>
+          <button className="link" onClick={() => backend.openUrl(pr.html_url)}>
             Open on GitHub ↗
-          </span>
+          </button>
         </div>
 
         <div className="tl">
@@ -188,7 +189,7 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
         {d.checks.total > 0 && (
           <Section title="Checks">
             {d.checks.runs.map((r) => (
-              <div className="row side-row link-row" key={r.name + r.html_url} onClick={() => backend.openUrl(r.html_url)}>
+              <div className="row side-row link-row" key={r.name + r.html_url} {...clickable(() => backend.openUrl(r.html_url), "link")}>
                 <span style={{ color: r.status !== "completed" ? "var(--warning)" : r.conclusion === "success" ? "var(--success)" : r.conclusion === "skipped" || r.conclusion === "neutral" ? "var(--text-dim)" : "var(--error)" }}>●</span>
                 <span className="grow ellipsis">{r.name}</span>
               </div>
@@ -209,7 +210,7 @@ export function PrOverview({ gh, n }: { gh: GhRepo; n: number }) {
             <span className="add">+{pr.additions}</span> <span className="del">−{pr.deletions}</span>
           </div>
           {d.files.map((f, i) => (
-            <div className="row side-row link-row" key={f.path} title={f.path} onClick={() => openDiff(diffChain(d, d.files), i, `prdiff:${d.key}`)}>
+            <div className="row side-row link-row" key={f.path} title={f.path} {...clickable(() => openDiff(diffChain(d, d.files), i, `prdiff:${d.key}`))}>
               <span className={"ellipsis grow st-" + f.kind}>{f.path.split("/").pop()}</span>
               <span className="pr-file-stat">
                 {f.additions ? <span className="add">+{f.additions}</span> : null}

@@ -4,7 +4,6 @@ import type { Commit, LogFilter } from "../git/types";
 
 export const ROW_H = 26;
 export const LANE_W = 14;
-export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 export interface LogSettings {
   showBranches: boolean;

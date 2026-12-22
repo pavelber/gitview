@@ -1,20 +1,16 @@
-// All user-level Git actions (dialogs + background task + JetBrains-style balloons), the
-// "Git" main menu, the Branches popup entry point, keyboard shortcuts and context menu providers.
-// The exported names/signatures of `actions`, initGitActions, showBranchesPopup, showVcsMenu are a
-// contract used by other modules.
+// All user-level Git actions: dialogs + background task + JetBrains-style balloons.
+// The menus and shortcuts that call them are in gitMenus.tsx; git commands are in git/repo.ts.
 import type { ProcResult } from "../backend";
-import { openSettings } from "../settings/SettingsDialog";
 import { backend } from "../backend";
-import { EMPTY, INDEX, WORKING } from "../git/repo";
+import { EMPTY, INDEX, WORKING, Repo } from "../git/repo";
+import { splitRemoteRef } from "../git/refs";
 import type { Branch, Commit, StatusFile } from "../git/types";
-import { getState, repo, refreshAll, runTask } from "../store";
+import { getState, repo, refreshAll, remoteNames, runTask } from "../store";
 import { openProject } from "../project/openProject";
 import { showMenu, notify, messageDialog, confirmDialog, inputDialog, type MenuItem } from "../ui/overlays";
-import { registerCommand, registerMenu, registerShortcut } from "./registry";
-import { emit, openDiff, openFile, openFileRevision, setLeft, showGitTab, wbState, type DiffRequest } from "../workbench";
+import { emit, openDiff, openFile, openFileRevision, setLeft, type DiffRequest } from "../workbench";
 import { saveAll } from "../editor/FileEditor";
 import { formatDate, plural, shortHash } from "../util/format";
-import { openBranchesPopup } from "../branches/BranchesPopup";
 import { errMsg, type Rect } from "../dialogs/common";
 import { showNewBranchDialog } from "../dialogs/NewBranchDialog";
 import { showPushDialog, type PushEntry, type PushPlan } from "../dialogs/PushDialog";
@@ -34,12 +30,7 @@ import {
   type PickItem,
   type UpdateMethod,
 } from "../dialogs/SimpleDialogs";
-// Modules provided by other features.
-import { showFileHistory as openFileHistory } from "../history/FileHistoryTab";
-import { showCompareBranches, showDiffWithWorkingTree as openDiffWithWorkingTree } from "../compare/CompareBranches";
-import { showRepositoryAtRevision as openRepositoryAtRevision } from "../compare/RepoAtRevision";
-import { showConflictsDialog } from "../dialogs/ConflictsDialog";
-import { showInteractiveRebaseDialog } from "../dialogs/InteractiveRebaseDialog";
+import { views } from "./views";
 
 // ------------------------------------------------------------------ helpers
 
@@ -64,6 +55,8 @@ async function finishOp(title: string, res: ProcResult | undefined): Promise<boo
     /* ignore */
   }
   if (conflicts) {
+    if (await repo().hasAutostash())
+      notify({ type: "info", title: "Uncommitted changes are set aside", message: "Git will bring them back when the operation is completed or aborted." });
     await resolveConflicts();
     return false;
   }
@@ -74,22 +67,13 @@ async function finishOp(title: string, res: ProcResult | undefined): Promise<boo
 async function fetchRemotes(): Promise<boolean> {
   const res = await runTask("Fetching", () => repo().fetch());
   if (res && res.code === 0) return true;
-  notify({ type: "error", title: "Fetch failed", message: res ? out(res) : undefined });
+  if (res) notify({ type: "error", title: "Fetch failed", message: out(res) }); // otherwise already reported
   return false;
 }
 
 async function oldestFirst(hashes: string[]): Promise<string[]> {
-  const r = await repo().q(["rev-list", "--topo-order", "--max-count=50000", "HEAD"], { allowFail: true });
-  const order = new Map(r.stdout.split("\n").filter(Boolean).map((h, i) => [h, i] as const));
+  const order = new Map((await repo().headOrder()).map((h, i) => [h, i] as const));
   return [...hashes].sort((a, b) => (order.get(b) ?? -1) - (order.get(a) ?? -1));
-}
-
-function remoteOf(ref: string): { remote: string; branch: string } {
-  const names = getState().remotes.map((r) => r.name);
-  const rem = names.filter((n) => ref.startsWith(n + "/")).sort((a, b) => b.length - a.length)[0];
-  if (rem) return { remote: rem, branch: ref.slice(rem.length + 1) };
-  const i = ref.indexOf("/");
-  return { remote: ref.slice(0, i), branch: ref.slice(i + 1) };
 }
 
 async function ensureRemote(): Promise<boolean> {
@@ -148,14 +132,14 @@ async function checkoutFlow(label: string, run: (force: boolean) => Promise<unkn
   if (choice !== "smart") return false;
   const res = await runTask("Smart checkout", async () => {
     const head = (await repo().revParse("HEAD")) ?? "HEAD";
-    await repo().run(["stash", "push", "--include-untracked", "-m", `Uncommitted changes before Checkout at ${shortHash(head)}`]);
+    await repo().stashPush(`Uncommitted changes before Checkout at ${shortHash(head)}`, { includeUntracked: true });
     try {
       await run(false);
     } catch (e) {
-      await repo().run(["stash", "pop"], { allowFail: true });
+      await repo().stashApply("stash@{0}", true);
       throw e;
     }
-    return repo().run(["stash", "pop"], { allowFail: true });
+    return repo().stashApply("stash@{0}", true);
   });
   if (!res) return false;
   notify({ type: "success", title: doneTitle });
@@ -167,19 +151,19 @@ async function checkoutBranch(b: Branch): Promise<boolean> {
   if (b.type === "tag") return checkoutDetached(b.name, `Checked out tag ${b.name}`);
   if (b.type === "local") {
     if (b.current) return true;
-    return checkoutFlow(b.name, (force) => repo().run(["checkout", ...(force ? ["--force"] : []), b.name, "--"]), `Checked out ${b.name}`);
+    return checkoutFlow(b.name, (force) => repo().checkout(b.name, { force }), `Checked out ${b.name}`);
   }
-  const local = b.name.split("/").slice(1).join("/");
+  const local = splitRemoteRef(b.name, remoteNames()).branch;
   const exists = !!(await repo().revParse("refs/heads/" + local));
   return checkoutFlow(
     b.name,
-    (force) => (exists ? repo().run(["checkout", ...(force ? ["--force"] : []), local, "--"]) : repo().run(["checkout", ...(force ? ["--force"] : []), "-b", local, "--track", b.name])),
+    (force) => (exists ? repo().checkout(local, { force }) : repo().checkoutNewBranch(local, b.name, { force, track: true })),
     exists ? `Checked out ${local}` : `Checked out new branch ${local} from ${b.name}`,
   );
 }
 
 function checkoutDetached(rev: string, title?: string): Promise<boolean> {
-  return checkoutFlow(rev, (force) => repo().run(["checkout", ...(force ? ["--force"] : []), "--detach", rev, "--"]), title ?? `Checked out ${shortHash(rev)} (detached HEAD)`);
+  return checkoutFlow(rev, (force) => repo().checkoutDetached(rev, { force }), title ?? `Checked out ${shortHash(rev)} (detached HEAD)`);
 }
 
 async function checkout(b: Branch): Promise<void> {
@@ -199,7 +183,7 @@ async function checkoutTagOrRevisionDialog(): Promise<void> {
     notify({ type: "error", title: "Checkout failed", message: `Cannot resolve '${input}' to a commit` });
     return;
   }
-  if (await repo().revParse("refs/heads/" + input)) await checkoutFlow(input, (force) => repo().run(["checkout", ...(force ? ["--force"] : []), input, "--"]), `Checked out ${input}`);
+  if (await repo().revParse("refs/heads/" + input)) await checkoutFlow(input, (force) => repo().checkout(input, { force }), `Checked out ${input}`);
   else await checkoutDetached(input, `Checked out ${input} (detached HEAD)`);
 }
 
@@ -212,11 +196,11 @@ async function newBranchDialog(from?: string): Promise<void> {
   if (o.checkout) {
     await checkoutFlow(
       o.name,
-      (force) => repo().run(["checkout", ...(force ? ["--force"] : []), o.overwrite ? "-B" : "-b", o.name, ...(start ? [start] : [])]),
+      (force) => repo().checkoutNewBranch(o.name, start, { force, overwrite: o.overwrite }),
       `Checked out new branch ${o.name} from ${base}`,
     );
   } else {
-    const r = await runTask("Creating branch", () => repo().createBranch(o.name, start, false, o.overwrite));
+    const r = await runTask("Creating branch", () => repo().createBranch(o.name, start, o.overwrite));
     if (r) notify({ type: "success", title: `Created branch ${o.name} from ${base}` });
   }
 }
@@ -252,21 +236,13 @@ async function pullFlow(o: PullFlowOpts, title = "Pulling"): Promise<boolean> {
   const trackRef = o.remote && o.branch ? `${o.remote}/${o.branch}` : getState().status?.upstream ?? null;
   const r = await runTask(title, async () => {
     const before = trackRef ? await repo().revParse(trackRef) : null;
-    const args = ["pull", "--no-edit", o.rebase ? "--rebase" : "--no-rebase"];
-    if (o.autostash) args.push("--autostash");
-    if (o.ffOnly) args.push("--ff-only");
-    if (o.noFf) args.push("--no-ff");
-    if (o.squash) args.push("--squash");
-    if (o.noCommit) args.push("--no-commit");
-    if (o.remote) args.push(o.remote);
-    if (o.branch) args.push(o.branch);
-    const res = await repo().run(args, { allowFail: true, env: { GIT_EDITOR: "true" } });
+    const res = await repo().pull(o);
     const after = trackRef ? await repo().revParse(trackRef) : null;
     let files = 0;
     let commits = 0;
     if (before && after && before !== after) {
-      commits = Number((await repo().q(["rev-list", "--count", `${before}..${after}`], { allowFail: true })).stdout.trim()) || 0;
-      files = (await repo().q(["diff", "--name-only", before, after], { allowFail: true })).stdout.split("\n").filter(Boolean).length;
+      commits = await repo().countBetween(before, after);
+      files = (await repo().diffFiles(before, after)).length;
     }
     return { res, files, commits };
   });
@@ -303,7 +279,7 @@ async function pullDialog(): Promise<void> {
 }
 
 async function pullIntoCurrent(remoteBranch: string, rebase: boolean): Promise<void> {
-  const { remote, branch } = remoteOf(remoteBranch);
+  const { remote, branch } = splitRemoteRef(remoteBranch, remoteNames());
   await pullFlow({ remote, branch, rebase, autostash: true });
 }
 
@@ -419,35 +395,25 @@ async function unstashDialog(): Promise<void> {
 // ------------------------------------------------------------------ branches & tags
 
 async function compareWithCurrent(b: Branch): Promise<void> {
-  showCompareBranches(b.name, curLabel());
+  views.compareBranches(b.name, curLabel());
 }
 
 async function showDiffWithWorkingTree(ref: string): Promise<void> {
-  openDiffWithWorkingTree(ref);
+  views.diffWithWorkingTree(ref);
 }
 
 async function rebaseCurrentOnto(ref: string): Promise<void> {
   if (!hasRepo()) return;
   await saveAll();
   const cur = curLabel();
-  const res = await runTask("Rebasing", () => repo().run(["rebase", "--autostash", ref], { allowFail: true, env: { GIT_EDITOR: "true" } }));
+  const res = await runTask("Rebasing", () => repo().rebase(ref));
   if (await finishOp("Rebase", res)) notify({ type: "success", title: /up to date/i.test(res!.stdout) ? `${cur} is up to date with ${ref}` : `Rebased ${cur} onto ${ref}` });
 }
 
 async function mergeWith(ref: string, o: { noFf?: boolean; ffOnly?: boolean; squash?: boolean; noCommit?: boolean; message?: string } = {}): Promise<void> {
   await saveAll();
   const cur = curLabel();
-  const res = await runTask("Merging", () => {
-    const args = ["merge", "--autostash"];
-    if (o.noFf) args.push("--no-ff");
-    if (o.ffOnly) args.push("--ff-only");
-    if (o.squash) args.push("--squash");
-    if (o.noCommit) args.push("--no-commit");
-    if (o.message) args.push("-m", o.message);
-    else args.push("--no-edit");
-    args.push(ref);
-    return repo().run(args, { allowFail: true, env: { GIT_EDITOR: "true" } });
-  });
+  const res = await runTask("Merging", () => repo().merge(ref, o));
   if (!(await finishOp("Merge", res))) return;
   notify(/Already up to date/i.test(res!.stdout) ? { type: "info", title: "Already up to date" } : { type: "success", title: `Merged ${ref} into ${cur}` });
 }
@@ -491,12 +457,12 @@ async function deleteBranches(bs: Branch[]): Promise<void> {
   const deletable = locals.filter((b) => !b.current);
   const deleted: Branch[] = [];
   for (const b of deletable) {
-    let res = await runTask(`Deleting branch ${b.name}`, () => repo().run(["branch", "-d", b.name], { allowFail: true }));
+    let res = await runTask(`Deleting branch ${b.name}`, () => repo().deleteBranch(b.name));
     if (!res) continue;
     if (res.code !== 0 && /not fully merged/i.test(res.stderr)) {
       const ok = await confirmDialog("Branch Deletion Failed", `The branch '${b.name}' is not fully merged.\nDo you want to delete it anyway?`, "Force Delete", "Cancel");
       if (!ok) continue;
-      res = await runTask(`Deleting branch ${b.name}`, () => repo().run(["branch", "-D", b.name], { allowFail: true }));
+      res = await runTask(`Deleting branch ${b.name}`, () => repo().deleteBranch(b.name, true));
       if (!res) continue;
     }
     if (res.code === 0) deleted.push(b);
@@ -511,7 +477,7 @@ async function deleteBranches(bs: Branch[]): Promise<void> {
           text: "Restore",
           run: () => {
             runTask("Restoring branches", async () => {
-              for (const b of deleted) await repo().createBranch(b.name, b.hash, false);
+              for (const b of deleted) await repo().createBranch(b.name, b.hash);
             });
           },
         },
@@ -523,7 +489,8 @@ async function deleteBranches(bs: Branch[]): Promise<void> {
     if (!(await confirmDialog("Delete Remote Branch", `Do you want to delete the remote branch${remotes.length > 1 ? "es" : ""}?\n${names}\nThis cannot be undone.`, "Delete", "Cancel"))) return;
     for (const b of remotes) {
       const ok = await runTask(`Deleting remote branch ${b.name}`, async () => {
-        await repo().deleteRemoteBranch(b.name);
+        const { remote, branch } = splitRemoteRef(b.name, remoteNames());
+        await repo().deleteRemoteBranch(remote, branch);
         return true;
       });
       if (ok) notify({ type: "info", title: `Deleted remote branch ${b.name}` });
@@ -546,8 +513,8 @@ async function updateBranches(bs: Branch[]): Promise<void> {
       await updateWith((localStorage.getItem("gv.updateMethod") as UpdateMethod | null) ?? "merge");
       continue;
     }
-    const { remote, branch } = remoteOf(b.upstream);
-    const res = await runTask(`Updating ${b.name}`, () => repo().run(["fetch", remote, `${branch}:${b.name}`], { allowFail: true }));
+    const { remote, branch } = splitRemoteRef(b.upstream, remoteNames());
+    const res = await runTask(`Updating ${b.name}`, () => repo().fastForward(b.name, remote, branch));
     if (res && res.code === 0) updated.push(b.name);
     else failed.push(b.name);
   }
@@ -561,24 +528,19 @@ async function newTagDialog(rev: string): Promise<void> {
   const o = await showTagDialog(rev || "HEAD");
   if (!o) return;
   const ok = await runTask("Creating tag", async () => {
-    const args = ["tag", ...(o.force ? ["-f"] : []), ...(o.message ? ["-a", "-m", o.message] : []), o.name, o.rev];
-    await repo().run(args);
+    await repo().createTag(o);
     return true;
   });
   if (ok) notify({ type: "success", title: `Created tag ${o.name} successfully` });
 }
 
 async function deleteTag(name: string): Promise<void> {
-  const obj = (await repo().q(["rev-parse", "--verify", "refs/tags/" + name], { allowFail: true })).stdout.trim();
-  const ok = await runTask("Deleting tag", async () => {
-    await repo().deleteTag(name);
-    return true;
-  });
-  if (!ok) return;
+  const obj = await runTask("Deleting tag", () => repo().deleteTag(name));
+  if (!obj) return;
   notify({
     type: "info",
     title: `Deleted tag ${name}`,
-    actions: obj ? [{ text: "Restore", run: () => void runTask("Restoring tag", () => repo().run(["update-ref", "refs/tags/" + name, obj])) }] : undefined,
+    actions: [{ text: "Restore", run: () => void runTask("Restoring tag", () => repo().restoreTag(name, obj)) }],
   });
 }
 
@@ -614,7 +576,7 @@ async function revertCommits(hashes: string[]): Promise<void> {
 }
 
 async function showRepositoryAtRevision(hash: string): Promise<void> {
-  openRepositoryAtRevision(hash);
+  views.repositoryAtRevision(hash);
 }
 
 async function compareWithLocal(hash: string): Promise<void> {
@@ -648,7 +610,7 @@ async function undoCommit(hash: string): Promise<void> {
   const d = await repo().commitDetails(hash);
   const ok = await runTask("Undoing commit", async () => {
     if (d.parents.length) await repo().reset("HEAD~1", "soft");
-    else await repo().run(["update-ref", "-d", "HEAD"]);
+    else await repo().undoRootCommit();
     return true;
   });
   if (!ok) return;
@@ -667,10 +629,10 @@ async function editCommitMessage(hash: string): Promise<void> {
     const msg = await inputDialog("Edit Commit Message", "Commit message:", d.body, { multiline: true, okText: "OK" });
     if (msg === undefined || msg.trim() === d.body.trim()) return;
     await saveAll();
-    await runTask("Editing commit message", () => repo().run(["commit", "--amend", "--only", "--allow-empty", "-F", "-"], { input: msg.trim() + "\n" }));
+    await runTask("Editing commit message", () => repo().amendMessage(msg.trim() + "\n"));
     return;
   }
-  await showInteractiveRebaseDialog(hash, { action: "reword", hashes: [hash] });
+  await views.interactiveRebase(hash, { action: "reword", hashes: [hash] });
 }
 
 async function autosquash(hash: string, kind: "fixup" | "squash"): Promise<void> {
@@ -680,13 +642,12 @@ async function autosquash(hash: string, kind: "fixup" | "squash"): Promise<void>
     await messageDialog(name, "There are merge commits after the selected commit; the rebase would remove them from the history.", undefined, { icon: "warning" });
     return;
   }
-  const env = { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" };
   const made = await runTask(kind === "fixup" ? "Creating fixup commit" : "Creating squash commit", async () => {
-    await repo().run(["commit", "--no-edit", `--${kind}=${hash}`], { env });
+    await repo().commitFor(kind, hash);
     return true;
   });
   if (!made) return;
-  const res = await runTask("Squashing commits", () => repo().run(["rebase", "-i", "--autosquash", "--autostash", d.parents[0] ?? "--root"], { allowFail: true, env }));
+  const res = await runTask("Squashing commits", () => repo().autosquash(d.parents[0] ?? null));
   await finishOp("Rebase", res);
 }
 
@@ -696,7 +657,7 @@ async function fixupOrSquash(hash: string, kind: "fixup" | "squash"): Promise<vo
   await refreshAll();
   const staged = (getState().status?.files ?? []).some((f) => f.staged && f.kind !== "unversioned");
   if (staged) await autosquash(hash, kind);
-  else await showInteractiveRebaseDialog(hash, { action: kind, hashes: [hash] });
+  else await views.interactiveRebase(hash, { action: kind, hashes: [hash] });
 }
 
 const fixup = (hash: string) => fixupOrSquash(hash, "fixup");
@@ -705,17 +666,17 @@ const squashInto = (hash: string) => fixupOrSquash(hash, "squash");
 async function dropCommits(hashes: string[]): Promise<void> {
   if (!hashes.length) return;
   const ordered = await sortedByAge(hashes);
-  await showInteractiveRebaseDialog(ordered[0], { action: "drop", hashes: ordered });
+  await views.interactiveRebase(ordered[0], { action: "drop", hashes: ordered });
 }
 
 async function squashCommits(hashes: string[]): Promise<void> {
   if (hashes.length < 2) return void notify({ type: "warning", title: "Can't squash", message: "Select at least two commits." });
   const ordered = await sortedByAge(hashes);
-  await showInteractiveRebaseDialog(ordered[0], { action: "squash", hashes: ordered });
+  await views.interactiveRebase(ordered[0], { action: "squash", hashes: ordered });
 }
 
 async function interactiveRebaseFromHere(hash: string): Promise<void> {
-  await showInteractiveRebaseDialog(hash);
+  await views.interactiveRebase(hash);
 }
 
 async function createPatch(hashes: string[]): Promise<void> {
@@ -735,7 +696,7 @@ async function createPatchFromLocalChanges(): Promise<void> {
 }
 
 async function applyPatchText(text: string): Promise<void> {
-  const res = await runTask("Applying patch", () => repo().run(["apply", "--whitespace=nowarn", "-"], { input: text, allowFail: true }));
+  const res = await runTask("Applying patch", () => repo().applyPatch(text));
   if (!res) return;
   if (res.code === 0) notify({ type: "success", title: "Patch applied successfully" });
   else notify({ type: "error", title: "Apply patch failed", message: out(res) });
@@ -766,7 +727,7 @@ async function applyPatchFromClipboard(): Promise<void> {
 // ------------------------------------------------------------------ operations in progress
 
 async function resolveConflicts(): Promise<void> {
-  await showConflictsDialog();
+  await views.conflicts();
 }
 
 async function continueOperation(): Promise<void> {
@@ -804,7 +765,7 @@ async function abortOperation(): Promise<void> {
 // ------------------------------------------------------------------ files
 
 async function showFileHistory(path: string): Promise<void> {
-  openFileHistory(path);
+  views.fileHistory(path);
 }
 
 async function compareWithRevision(path: string): Promise<void> {
@@ -909,7 +870,7 @@ async function openRepositoryDialog(anchor?: Rect): Promise<void> {
   ]);
 }
 
-function recentItems(): MenuItem[] {
+export function recentItems(): MenuItem[] {
   const recent = getState().recent;
   if (!recent.length) return [];
   return [
@@ -933,7 +894,7 @@ async function cloneDialog(): Promise<void> {
   if (!o) return;
   localStorage.setItem("gv.cloneDir", o.parent);
   const target = o.parent + "/" + o.name;
-  const res = await runTask("Cloning " + o.url, () => backend.gitRun(o.parent, ["clone", o.url, o.name]));
+  const res = await runTask("Cloning " + o.url, () => Repo.clone(o.parent, o.url, o.name));
   if (!res) return;
   if (res.code !== 0) return void notify({ type: "error", title: "Clone failed", message: out(res) });
   notify({ type: "success", title: "Clone completed", message: target });
@@ -949,6 +910,7 @@ async function cloneDialog(): Promise<void> {
 export const actions = {
   // repository
   openRepositoryDialog,
+  openFolder,
   cloneDialog,
   // remote
   fetch: fetchAction,
@@ -1001,6 +963,7 @@ export const actions = {
   compareWithRevision,
   compareWithBranch,
   getFromRevision,
+  showCurrentRevision,
   annotate,
   // extras (not part of the original contract)
   skipRebase,
@@ -1015,230 +978,3 @@ export const actions = {
   applyPatchFromClipboard,
   manageRemotes: showRemotesDialog,
 };
-
-// ------------------------------------------------------------------ menus
-
-const activeFilePath = (): string | null => {
-  const w = wbState();
-  const t = w.tabs.find((x) => x.id === w.active);
-  return t && t.kind === "file" && !t.readOnlyRev ? t.path : null;
-};
-
-/** The "GitRepositoryActions" group (Push, Pull, Fetch, Merge, Rebase, Branches, ... Clone, in-progress ops). */
-function repositoryItems(): MenuItem[] {
-  const op = getState().status?.operation ?? null;
-  return [
-    { text: "Push...", icon: "push", shortcut: "Ctrl+Shift+K", action: () => pushDialog() },
-    { text: "Pull...", action: pullDialog },
-    { text: "Fetch", icon: "fetch", action: fetchAction },
-    "-",
-    { text: "Merge...", icon: "merge", action: mergeDialog },
-    {
-      text: "Merge",
-      icon: "merge",
-      children: [
-        { text: "Commit Merge", disabled: op !== "merge", action: continueOperation },
-        { text: "Abort Merge", disabled: op !== "merge", action: abortOperation },
-      ],
-    },
-    { text: "Rebase...", action: rebaseDialog },
-    {
-      text: "Rebase",
-      children: [
-        { text: "Abort Rebase", disabled: op !== "rebase", action: abortOperation },
-        { text: "Continue Rebase", disabled: op !== "rebase", action: continueOperation },
-        { text: "Skip Commit", disabled: op !== "rebase", action: skipRebase },
-      ],
-    },
-    "-",
-    { text: "Branches...", icon: "branch", shortcut: "Ctrl+Shift+`", action: () => showBranchesPopup(centerRect()) },
-    { text: "New Branch...", icon: "add", shortcut: "Ctrl+Alt+N", action: () => newBranchDialog() },
-    { text: "New Tag...", action: () => newTagDialog("HEAD") },
-    { text: "Reset HEAD...", action: () => resetCurrentBranchToHere("HEAD") },
-    "-",
-    { text: "Stash Changes...", action: stashDialog },
-    { text: "Unstash Changes...", action: unstashDialog },
-    "-",
-    { text: "Manage Remotes...", action: () => void showRemotesDialog() },
-    { text: "Clone...", action: cloneDialog },
-    "-",
-    { text: "Abort Revert", disabled: op !== "revert", action: abortOperation },
-    { text: "Abort Cherry-Pick", disabled: op !== "cherry-pick", action: abortOperation },
-    { text: "Continue Cherry-Pick", disabled: op !== "cherry-pick", action: continueOperation },
-  ];
-}
-
-/** The "Git.FileActions" group for one or several paths. */
-function fileItems(paths: string[], files: string[]): MenuItem[] {
-  const one = files.length === 1 && paths.length === 1 ? files[0] : null;
-  return [
-    { text: "Commit File", action: commitDialog },
-    { text: "Add", icon: "add", shortcut: "Ctrl+Alt+A", disabled: !paths.length, action: () => addPaths(paths) },
-    { text: "Add to .gitignore", disabled: !paths.length || paths.includes(""), action: () => addToGitignore(paths) },
-    "-",
-    { text: "Annotate", disabled: !one, action: () => annotate(one!) },
-    { text: "Compare with Same Repository Version", icon: "diff", shortcut: "Ctrl+D", disabled: !one, action: () => compareWithSameVersion(one!) },
-    { text: "Compare with Revision...", disabled: !one, action: () => compareWithRevision(one!) },
-    { text: "Compare with Branch or Tag...", disabled: !one, action: () => compareWithBranch(one!) },
-    { text: "Show History", icon: "history", disabled: !one, action: () => showFileHistory(one!) },
-  ];
-}
-
-/** `Git.ContextMenu` content (spec h). */
-function contextGitItems(paths: string[], files: string[]): MenuItem[] {
-  const one = files.length === 1 && paths.length === 1 ? files[0] : null;
-  return [
-    ...fileItems(paths, files),
-    "-",
-    { text: "Show Current Revision", disabled: !one, action: () => showCurrentRevision(one!) },
-    { text: "Rollback...", icon: "rollback", shortcut: "Ctrl+Alt+Z", disabled: !paths.length, action: () => rollbackDialog(paths) },
-    "-",
-    { text: "Compare with Staged Version", disabled: !one, action: () => compareWithStaged(one!) },
-    "-",
-    { text: "Resolve Conflicts...", action: resolveConflicts },
-    "-",
-    ...repositoryItems(),
-  ];
-}
-
-/** The top-level "Git" menu (spec a). */
-function gitMainMenu(): MenuItem[] {
-  const f = activeFilePath();
-  const file = f ? [f] : [];
-  return [
-    { text: "Commit...", icon: "commit", shortcut: "Ctrl+K", action: commitDialog },
-    { text: "Push...", icon: "push", shortcut: "Ctrl+Shift+K", action: () => pushDialog() },
-    { text: "Update Project", icon: "update", shortcut: "Ctrl+T", action: updateProject },
-    { text: "Pull...", action: pullDialog },
-    { text: "Fetch", icon: "fetch", action: fetchAction },
-    "-",
-    ...repositoryItems().slice(4, 8),
-    { text: "Resolve Conflicts...", action: resolveConflicts },
-    "-",
-    ...repositoryItems().slice(9, 13),
-    "-",
-    { text: "Show VCS Log", icon: "toolwindows/vcs", action: () => showGitTab("log") },
-    {
-      text: "Patch",
-      children: [
-        { text: "Create Patch from Local Changes...", icon: "patch", action: createPatchFromLocalChanges },
-        { text: "Apply Patch...", action: applyPatchDialog },
-        { text: "Apply Patch from Clipboard...", action: applyPatchFromClipboard },
-      ],
-    },
-    {
-      text: "Uncommitted Changes",
-      children: [
-        { text: "Stash Changes...", action: stashDialog },
-        { text: "Unstash Changes...", action: unstashDialog },
-        { text: "Rollback...", icon: "rollback", shortcut: "Ctrl+Alt+Z", action: () => rollbackDialog() },
-      ],
-    },
-    { text: "Current File", disabled: !f, children: fileItems(file, file) },
-    "-",
-    { text: "Manage Remotes...", action: () => void showRemotesDialog() },
-    { text: "Clone...", action: cloneDialog },
-    "-",
-    { text: "VCS Operations Popup...", shortcut: "Alt+`", action: showVcsOperationsPopup },
-    "-",
-    ...repositoryItems().slice(-3),
-  ];
-}
-
-function centerRect(): Rect {
-  const x = Math.round(window.innerWidth / 2 - 200);
-  return { left: x, right: x + 400, top: 48, bottom: 48 };
-}
-
-export function showBranchesPopup(anchor: Rect, fromStatusBar = false): void {
-  if (!hasRepo()) return;
-  openBranchesPopup(anchor, fromStatusBar);
-}
-
-export function showVcsMenu(anchor: Rect): void {
-  const git = hasRepo() ? [{ text: "Git", children: gitMainMenu() } as MenuItem] : [];
-  showMenu(anchor.left, anchor.bottom + 2, [
-    {
-      text: "File",
-      children: [
-        { text: "Open...", action: openFolder },
-        { text: "Get from VCS...", action: cloneDialog },
-        ...(getState().recent.length ? [{ text: "Recent Projects", children: recentItems().slice(2) } as MenuItem] : []),
-        "-",
-        { text: "Settings...", shortcut: "Ctrl+Alt+S", action: () => openSettings() },
-      ],
-    },
-    ...git,
-  ]);
-}
-
-/** "VCS Operations Popup" (Alt+`). */
-function showVcsOperationsPopup(): void {
-  if (!hasRepo()) return;
-  const f = activeFilePath();
-  const file = f ? [f] : [];
-  const x = Math.round(window.innerWidth / 2 - 130);
-  showMenu(x, Math.round(window.innerHeight / 3), [
-    { header: "Git" },
-    { text: "Add", icon: "add", shortcut: "Ctrl+Alt+A", disabled: !f, action: () => addPaths(file) },
-    { text: "Commit...", icon: "commit", shortcut: "Ctrl+K", action: commitDialog },
-    { text: "Commit File", disabled: !f, action: commitDialog },
-    { text: "Rollback...", icon: "rollback", shortcut: "Ctrl+Alt+Z", action: () => rollbackDialog() },
-    "-",
-    { text: "Show History", icon: "history", disabled: !f, action: () => showFileHistory(f!) },
-    { text: "Annotate", disabled: !f, action: () => annotate(f!) },
-    { text: "Compare with Same Repository Version", icon: "diff", shortcut: "Ctrl+D", disabled: !f, action: () => compareWithSameVersion(f!) },
-    "-",
-    { text: "Git", children: gitMainMenu() },
-  ], { minWidth: 260 });
-}
-
-// ------------------------------------------------------------------ registration
-
-let initialized = false;
-
-export function initGitActions(): void {
-  if (initialized) return;
-  initialized = true;
-
-  const guarded = (fn: () => void) => (): boolean | void => {
-    if (!hasRepo() || document.querySelector(".modal-backdrop")) return false;
-    fn();
-  };
-  registerShortcut("Ctrl+K", guarded(() => void commitDialog()));
-  registerShortcut("Ctrl+Shift+K", guarded(() => void pushDialog()));
-  registerShortcut("Ctrl+T", guarded(() => void updateProject()));
-  registerShortcut("Ctrl+Alt+Z", guarded(() => void rollbackDialog()));
-  registerShortcut("Ctrl+Alt+N", guarded(() => void newBranchDialog()));
-  registerShortcut("Alt+`", guarded(showVcsOperationsPopup));
-  registerShortcut("Ctrl+Shift+`", guarded(() => showBranchesPopup(centerRect())));
-  registerCommand("open", () => void openFolder());
-  registerCommand("clone", () => void cloneDialog());
-  registerShortcut("Ctrl+Alt+A", () => {
-    const f = activeFilePath();
-    if (!f || !hasRepo() || document.querySelector(".modal-backdrop")) return false;
-    void addPaths([f]);
-  });
-
-  // Project view "Git" submenu (the caller wraps the result in a "Git" item)
-  registerMenu("project.git", (ctx: { paths: string[]; files: string[]; isDir: boolean }) => (hasRepo() ? contextGitItems(ctx.paths ?? [], ctx.files ?? []) : []));
-
-  // Editor right-click
-  registerMenu("editor.context", (ctx: { path: string; readOnlyRev?: string }) => {
-    if (!hasRepo() || !ctx?.path) return [];
-    const p = ctx.path;
-    return [{ text: "Git", children: ctx.readOnlyRev ? [{ text: "Show History", icon: "history", action: () => showFileHistory(p) }, ...repositoryItems()] : contextGitItems([p], [p]) }];
-  });
-
-  // Editor gutter right-click
-  registerMenu("editor.gutter", (ctx: { path: string; readOnlyRev?: string }) => {
-    if (!hasRepo() || !ctx?.path) return [];
-    const p = ctx.path;
-    return [
-      { text: "Compare with Same Repository Version", icon: "diff", action: () => compareWithSameVersion(p) },
-      { text: "Show History", icon: "history", action: () => showFileHistory(p) },
-      { text: "Rollback...", icon: "rollback", shortcut: "Ctrl+Alt+Z", action: () => rollbackDialog([p]) },
-    ];
-  });
-}
-

@@ -1,51 +1,12 @@
 // What the review guide shows before an explanation exists: start, progress, or a problem with
 // exact steps to fix it (agent missing, not signed in, failed run).
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { backend } from "../../backend";
 import type { PrData } from "../model";
-import type { Step } from "./agents";
+import { Steps } from "./Steps";
 import { aiSettings, subscribeAiSettings } from "./settings";
 import { cancelExplain, explain, type ExplainState } from "./store";
 import { Sparkle } from "./ui";
 import { openSettings } from "../../settings/SettingsDialog";
-
-export function CmdLine({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="sys-cmd">
-      <code>{text}</code>
-      <button
-        className="btn"
-        onClick={() => {
-          navigator.clipboard?.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
-  );
-}
-
-export function Steps({ steps }: { steps: Step[] }) {
-  if (!steps.length) return null;
-  return (
-    <ol>
-      {steps.map((s, i) => (
-        <li key={i}>
-          {s.text}{" "}
-          {s.url && (
-            <span className="link" onClick={() => backend.openUrl(s.url!)}>
-              {s.url}
-            </span>
-          )}
-          {s.cmd && <CmdLine text={s.cmd} />}
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 function Elapsed({ since }: { since: number }) {
   const [, tick] = useState(0);
@@ -125,7 +86,7 @@ export function ExplainStatus({ d, st }: { d: PrData; st: Exclude<ExplainState, 
               <>
                 <p style={{ margin: "0 0 6px" }}>Install and sign in to one of them, for example Claude Code:</p>
                 <Steps steps={(st.agents.find((a) => a.found)?.fix.length ? st.agents.find((a) => a.found)!.fix : st.agents[0].fix)} />
-                <p className="dim" style={{ fontSize: 12 }}>
+                <p className="dim" style={{ fontSize: "var(--fs-md)" }}>
                   Already installed somewhere else? Set its path in Settings › Tools › AI Explanations.
                 </p>
               </>

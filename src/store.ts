@@ -1,6 +1,7 @@
 // Global application state: the open repository and its cached Git state.
 import { useSyncExternalStore } from "react";
-import { Repo, GitError } from "./git/repo";
+import { Repo } from "./git/repo";
+import { CancelledError } from "./git/exec";
 import type { Branch, RepoStatus, Stash, Remote } from "./git/types";
 import { notify } from "./ui/overlays";
 import { backend } from "./backend";
@@ -88,7 +89,10 @@ export function refreshAll(): Promise<void> {
   if (!r) return Promise.resolve();
   refreshing = (async () => {
     try {
-      const [status, branches, stashes, remotes] = await Promise.all([r.status(), r.branches(), r.stashes(), r.remotes()]);
+      const [status, branches, stashes, remotes] = await (async () => {
+        const rem = r.remotes();
+        return Promise.all([r.status(), rem.then((x) => r.branches(x)), r.stashes(), rem]);
+      })();
       if (state.repo !== r) return;
       const sig = JSON.stringify([status.oid, status.branch, branches.map((b) => b.fullName + b.hash), stashes.map((s) => s.hash)]);
       const refsChanged = sig !== lastRefsSig;
@@ -113,11 +117,13 @@ export function refreshAll(): Promise<void> {
 }
 
 // Lightweight polling instead of a file watcher: on focus and every few seconds while focused.
+// Quiet during short tasks; a long one (a slow fetch) must not freeze what the window shows.
 let pollTimer = 0;
+let lastTaskStart = 0;
 export function startPolling() {
   window.addEventListener("focus", () => refreshAll());
   pollTimer = window.setInterval(() => {
-    if (document.visibilityState === "visible" && state.tasks.length === 0 && !refreshing) refreshAll();
+    if (document.visibilityState === "visible" && !refreshing && (state.tasks.length === 0 || Date.now() - lastTaskStart > 20_000)) refreshAll();
   }, 4000);
   return () => window.clearInterval(pollTimer);
 }
@@ -129,11 +135,13 @@ export function startPolling() {
  * (like JetBrains balloons) and rethrown only if `rethrow` is set.
  */
 export async function runTask<T>(title: string, fn: () => Promise<T>, opts: { rethrow?: boolean; refresh?: boolean } = {}): Promise<T | undefined> {
+  lastTaskStart = Date.now();
   setState({ tasks: [...state.tasks, title] });
   try {
     return await fn();
   } catch (e: any) {
-    notify({ type: "error", title: `${title} failed`, message: e instanceof GitError ? e.message : String(e?.message || e) });
+    if (e instanceof CancelledError) notify({ type: "info", title: `${title}: cancelled` });
+    else notify({ type: "error", title: `${title} failed`, message: String(e?.message || e) });
     if (opts.rethrow) throw e;
     return undefined;
   } finally {
@@ -147,4 +155,5 @@ export async function runTask<T>(title: string, fn: () => Promise<T>, opts: { re
 
 export const currentBranch = () => state.status?.branch ?? null;
 export const remoteBranches = () => state.branches.filter((b) => b.type === "remote");
+export const remoteNames = () => state.remotes.map((r) => r.name);
 export const tags = () => state.branches.filter((b) => b.type === "tag");

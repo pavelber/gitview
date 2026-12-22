@@ -1,5 +1,8 @@
 // JetBrains "Rebasing Commits" dialog (interactive rebase with a todo editor).
-import { isKey, isMod, withKeys } from "../system/keys";
+import { withKeys } from "../system/keys";
+import { DialogFooter } from "../ui/DialogFooter";
+import { option } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { repo, runTask, refreshAll, getState } from "../store";
 import type { Commit, CommitDetails, FileChange } from "../git/types";
@@ -170,7 +173,6 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
     return [initial[first >= 1 ? first - 1 : 0]?.commit.hash].filter(Boolean);
   });
   const [files, setFiles] = useState<FileChange[]>([]);
-  const anchor = useRef(-1);
   const listRef = useRef<HTMLDivElement>(null);
   const original = useRef(initial.map((r) => r.commit.hash).join());
   const changed = rows.map((r) => r.commit.hash).join() !== original.current || rows.some((r) => r.action !== "pick");
@@ -216,23 +218,11 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
     });
   };
 
-  const click = (e: React.MouseEvent, i: number) => {
-    const h = rows[i].commit.hash;
-    if (isMod(e)) setSel(sel.includes(h) ? sel.filter((s) => s !== h) : [...sel, h]);
-    else if (e.shiftKey && anchor.current >= 0) {
-      const [a, b] = anchor.current < i ? [anchor.current, i] : [i, anchor.current];
-      setSel(rows.slice(a, b + 1).map((r) => r.commit.hash));
-    } else {
-      setSel([h]);
-      anchor.current = i;
-    }
-  };
+  const nav = useSimpleListNav(rows.map((r) => r.commit.hash), sel, setSel);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.altKey && e.key === "ArrowUp") move(-1);
     else if (e.altKey && e.key === "ArrowDown") move(1);
-    else if (!e.altKey && e.key === "ArrowDown" && cur < rows.length - 1) setSel([rows[cur + 1].commit.hash]);
-    else if (!e.altKey && e.key === "ArrowUp" && cur > 0) setSel([rows[cur - 1].commit.hash]);
-    else if (isKey(e, "Ctrl+A")) setSel(rows.map((r) => r.commit.hash));
+    else if (nav.key(e)) return e.stopPropagation();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -288,18 +278,13 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
             <span className="rb-subj">Commit</span>
             <span className="rb-auth">Author</span>
           </div>
-          <div ref={listRef} className="list" tabIndex={0} onKeyDown={onKey}>
+          <div ref={listRef} className="list" tabIndex={0} role="listbox" aria-label="Commits to rebase" aria-multiselectable onKeyDown={onKey}>
             {rows.map((r, i) => (
               <div
                 key={r.commit.hash}
+                {...option(sel.includes(r.commit.hash))}
                 className={"trow rb-row act-" + r.action + (sel.includes(r.commit.hash) ? " sel" : "")}
-                onMouseDown={(e) => {
-                  if (e.button === 0) click(e, i);
-                  else if (e.button === 2 && !sel.includes(r.commit.hash)) {
-                    setSel([r.commit.hash]);
-                    anchor.current = i;
-                  }
-                }}
+                onMouseDown={(e) => nav.mouseDown(e, i)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   menu(e);
@@ -352,11 +337,13 @@ function RebaseBody({ initial, details, base, presetSquash, close }: { initial: 
           )}
         </div>
       </div>
-      <div className="dfooter">
-        <span className="left dim">{dropped ? `${dropped} commit${dropped === 1 ? "" : "s"} will be dropped` : presetSquash ? "Edit the combined message on the right" : ""}</span>
-        <button className="btn primary" disabled={!changed} onClick={start}>Start Rebasing</button>
-        <button className="btn" onClick={close}>Cancel</button>
-      </div>
+      <DialogFooter
+        ok="Start Rebasing"
+        disabled={!changed}
+        onOk={start}
+        onCancel={close}
+        left={<span className="dim">{dropped ? `${dropped} commit${dropped === 1 ? "" : "s"} will be dropped` : presetSquash ? "Edit the combined message on the right" : ""}</span>}
+      />
     </>
   );
 }

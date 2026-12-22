@@ -11,7 +11,8 @@ import { Icon } from "../ui/Icon";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
 import { showContextMenu } from "../ui/overlays";
-import { CommitTable, changeToRequest, commitChangeChain } from "../history/FileHistoryTab";
+import { CommitList } from "../ui/CommitList";
+import { changeToRequest, commitChangeChain } from "../history/FileHistoryTab";
 import { shortHash, plural } from "../util/format";
 
 // ------------------------------------------------------------------ Compare with branch
@@ -74,7 +75,7 @@ function CompareBranches({ branch, current }: { branch: string; current: string 
     <div className="col" style={{ height: "100%" }}>
       <div className="cmp-title">{title} {list && <span className="badge">{list.length}</span>}</div>
       <div className="grow" style={{ minHeight: 0, display: "flex" }}>
-        <CommitTable
+        <CommitList
           rows={list ?? []}
           selected={sel?.side === side ? sel.hashes : []}
           onSelect={(h) => setSel({ side, hashes: h })}
@@ -95,8 +96,8 @@ function CompareBranches({ branch, current }: { branch: string; current: string 
       <div className="toolbar" style={{ borderBottom: "1px solid var(--border-2)" }}>
         <button className="tbtn" title="Refresh" onClick={load}><Icon name="refresh" /></button>
         <span className="tsep" />
-        <button className={"cmp-tab" + (tab === "commits" ? " active" : "")} onClick={() => setTab("commits")}>Commits</button>
-        <button className={"cmp-tab" + (tab === "files" ? " active" : "")} onClick={() => setTab("files")}>
+        <button className={"cmp-tab" + (tab === "commits" ? " active" : "")} aria-pressed={tab === "commits"} onClick={() => setTab("commits")}>Commits</button>
+        <button className={"cmp-tab" + (tab === "files" ? " active" : "")} aria-pressed={tab === "files"} onClick={() => setTab("files")}>
           Files {files && <span className="badge">{files.length}</span>}
         </button>
         <span className="grow" />

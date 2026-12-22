@@ -43,9 +43,9 @@ export function ProjectView() {
     const loaded = [...dirs.keys()];
     if (!loaded.length) loadDir("");
     else loaded.forEach(loadDir);
-    r.q(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { allowFail: true }).then((res) =>
-      setIgnored(new Set(res.stdout.split("\0").filter(Boolean).map((p) => p.replace(/\/$/, "")))),
-    );
+    r.ignoredPaths()
+      .then((ps) => setIgnored(new Set(ps.map((p) => p.replace(/\/$/, "")))))
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, statusVersion]);
 

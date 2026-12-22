@@ -2,10 +2,12 @@
 // filters and search; selecting one shows its details, files and commits in the same window
 // and opens the Overview tab in the editor. Everything comes from the GitHub API.
 import { GIT_SIGN_IN } from "../github/auth";
+import { clickable, option, tab as tabProps } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useApp } from "../store";
-import { type GhRepo, type PrQuery, type PrSummary, GhAuthError, detectGithubRepo, parseRepoInput, searchPulls, onAuthChange, authVersion, currentAuth, authKnown, ensureAuth, logout, getCommitFiles } from "../github/api";
-import { PrIcon, StateBadge, LabelChip, LoginPanel, usePr, reloadPr, tokenDialog, gitLogin } from "./common";
+import { type GhRepo, type PrQuery, type PrSummary, GhAuthError, detectGithubRepo, parseRepoInput, searchPulls, onAuthChange, authVersion, currentAuth, authKnown, ensureAuth, getCommitFiles } from "../github/api";
+import { logOut, PrIcon, StateBadge, LabelChip, LoginPanel, usePr, reloadPr, tokenDialog, gitLogin } from "./common";
 import { Avatar, relTime } from "./ThreadView";
 import { diffChain, loadViewed, saveViewed, toPrFiles, type PrData, type PrFile } from "./model";
 import { getAnnotations } from "./annotations";
@@ -75,7 +77,7 @@ export function PullRequestsWindow() {
       <div className="tw-header">
         <span className="tw-title">Pull Requests</span>
         {gh && (
-          <span className="pr-repo" title="Change repository" onClick={pick}>
+          <span className="pr-repo" title="Change repository" {...clickable(() => void pick())}>
             {gh.owner}/{gh.name} <span className="chev">▾</span>
           </span>
         )}
@@ -92,7 +94,7 @@ export function PullRequestsWindow() {
                 "-",
                 { text: `Log In with ${GIT_SIGN_IN}…`, action: () => gitLogin(gh) },
                 { text: a?.source === "manual" ? "Change Token…" : "Log In with Token…", action: () => tokenDialog(gh) },
-                { text: "Log Out", disabled: !a, action: () => logout(gh.host) },
+                { text: "Log Out", disabled: !a, action: () => logOut(gh) },
                 "-",
                 { text: "Other Repository…", action: pick },
               ]);
@@ -168,6 +170,8 @@ function PrList({ gh, onOpen }: { gh: GhRepo; onOpen: (n: number) => void }) {
     };
   }, [gh.host, gh.owner, gh.name, filter, query, reload, authV]);
 
+  const nav = useSimpleListNav((items ?? []).map((p) => String(p.number)), sel === null ? [] : [String(sel)], ([n]) => setSel(Number(n)), true);
+
   if (!known) return <div className="pr-empty dim">Signing in…</div>;
   if (needsLogin) return <LoginPanel gh={gh} message={`"${f.text}" needs to know who you are.`} />;
   if (err instanceof GhAuthError) return <LoginPanel gh={gh} message={err.message} />;
@@ -189,14 +193,15 @@ function PrList({ gh, onOpen }: { gh: GhRepo; onOpen: (n: number) => void }) {
         </div>
         <span
           className={"filter-chip" + (filter !== "open" ? " set" : "")}
-          onClick={(e) => {
+          {...clickable((e) => {
             const r = e.currentTarget.getBoundingClientRect();
             showMenu(
               r.left,
               r.bottom + 2,
               FILTERS.map((x) => ({ text: x.text, checked: x.id === filter, action: () => setFilter(x.id) })),
             );
-          }}
+          })}
+          aria-haspopup="menu"
         >
           {f.text} <span className="chev">▾</span>
         </span>
@@ -204,12 +209,12 @@ function PrList({ gh, onOpen }: { gh: GhRepo; onOpen: (n: number) => void }) {
           <Icon name="refresh" />
         </button>
       </div>
-      <div className="list pr-list" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && sel !== null && onOpen(sel)}>
+      <div className="list pr-list" tabIndex={0} role="listbox" aria-label="Pull requests" onKeyDown={(e) => (e.key === "Enter" && sel !== null ? onOpen(sel) : nav.key(e))}>
         {err ? <div className="pr-empty" style={{ color: "var(--error)" }}>{String((err as any)?.message || err)}</div> : null}
         {!err && !items && <div className="pr-empty">Loading…</div>}
         {items?.length === 0 && <div className="pr-empty">No pull requests</div>}
         {items?.map((p) => (
-          <div key={p.number} className={"pr-row" + (sel === p.number ? " sel" : "")} onMouseDown={() => setSel(p.number)} onClick={() => onOpen(p.number)}>
+          <div key={p.number} className={"pr-row" + (sel === p.number ? " sel" : "")} {...option(sel === p.number)} onMouseDown={() => setSel(p.number)} onClick={() => onOpen(p.number)}>
             <PrIcon state={p.state} />
             <div className="pr-row-main">
               <div className="pr-row-title ellipsis" title={p.title}>
@@ -224,7 +229,7 @@ function PrList({ gh, onOpen }: { gh: GhRepo; onOpen: (n: number) => void }) {
                 ))}
               </div>
             </div>
-            {p.comments > 0 && <span className="pr-comments" title={`${p.comments} comments`}>💬 {p.comments}</span>}
+            {p.comments > 0 && <span className="pr-comments" title={`${p.comments} comments`}><Icon name="general/balloon" size={12} /> {p.comments}</span>}
             <Avatar url={p.user.avatar_url} login={p.user.login} />
           </div>
         ))}
@@ -273,21 +278,21 @@ function PrDetails({ gh, n, onBack }: { gh: GhRepo; n: number; onBack: () => voi
               <span className="pr-branch">{d.pr.head.label.includes(":") && d.pr.head.repo?.full_name !== `${gh.owner}/${gh.name}` ? d.pr.head.label : d.pr.head.ref}</span>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <span className="link" onClick={() => openOverview(gh, n)}>
+              <button className="link" onClick={() => openOverview(gh, n)}>
                 Overview
-              </span>
-              <span className="link" onClick={() => backend.openUrl(d.pr.html_url)}>
+              </button>
+              <button className="link" onClick={() => backend.openUrl(d.pr.html_url)}>
                 Open on GitHub ↗
-              </span>
+              </button>
               <Checks d={d} />
             </div>
             <ExplainMenu d={d} />
           </div>
-          <div className="tw-header" style={{ height: 30 }}>
-            <div className={"tw-tab" + (tab === "files" ? " active" : "")} onMouseDown={() => setTab("files")}>
+          <div className="tw-header" role="tablist" aria-label="Pull request" style={{ height: 30 }}>
+            <div className={"tw-tab" + (tab === "files" ? " active" : "")} {...tabProps(tab === "files", () => setTab("files"))} onMouseDown={() => setTab("files")}>
               Files {d.files.length}
             </div>
-            <div className={"tw-tab" + (tab === "commits" ? " active" : "")} onMouseDown={() => setTab("commits")}>
+            <div className={"tw-tab" + (tab === "commits" ? " active" : "")} {...tabProps(tab === "commits", () => setTab("commits"))} onMouseDown={() => setTab("commits")}>
               Commits {d.commits.length}
             </div>
           </div>
@@ -381,9 +386,9 @@ function PrFiles({ d, commit, clearCommit }: { d: PrData; commit: string | null;
           <span className="ellipsis">
             Changes in <b>{commit.slice(0, 8)}</b> {c?.commit.message.split("\n")[0]}
           </span>
-          <span className="link" onClick={clearCommit}>
+          <button className="link" onClick={clearCommit}>
             All changes
-          </span>
+          </button>
         </div>
       ) : (
         <div className="pr-viewed-bar">
@@ -419,7 +424,7 @@ function PrCommits({ d, commit, onPick }: { d: PrData; commit: string | null; on
   return (
     <div className="list">
       {[...d.commits].reverse().map((c) => (
-        <div key={c.sha} className={"pr-commit" + (c.sha === commit ? " sel" : "")} onClick={() => onPick(c.sha)} title={c.commit.message}>
+        <div key={c.sha} className={"pr-commit" + (c.sha === commit ? " sel" : "")} {...clickable(() => onPick(c.sha))} aria-pressed={c.sha === commit} title={c.commit.message}>
           <div className="ellipsis">{c.commit.message.split("\n")[0]}</div>
           <div className="dim pr-row-sub">
             {c.sha.slice(0, 8)} · {c.author?.login ?? c.commit.author.name} · {relTime(c.commit.author.date)}
@@ -430,7 +435,7 @@ function PrCommits({ d, commit, onPick }: { d: PrData; commit: string | null; on
   );
 }
 
-// ------------------------------------------------------------------ AI explanation mockups
+// ------------------------------------------------------------------ AI explanations
 
 /** Opens the review guide tab of the PR (where the explanation is generated and shown). */
 export function openGuide(d: PrData) {
@@ -445,7 +450,7 @@ function ExplainMenu({ d }: { d: PrData }) {
   return (
     <div className="ai-entry">
       <Sparkle />
-      <span
+      <button
         className="link"
         style={{ fontWeight: 600 }}
         onClick={() => {
@@ -455,8 +460,8 @@ function ExplainMenu({ d }: { d: PrData }) {
         title="A guided explanation of this pull request, written by the coding agent on this computer"
       >
         Explain
-      </span>
-      <span className="dim" style={{ fontSize: 12 }}>
+      </button>
+      <span className="dim" style={{ fontSize: "var(--fs-md)" }}>
         {st.status === "running" && (
           <>
             <span className="ai-spinner" style={{ width: 9, height: 9, verticalAlign: -1 }} /> {st.agent}…

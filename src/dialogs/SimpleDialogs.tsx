@@ -1,15 +1,14 @@
 // Smaller Git dialogs: update method, reset, pull, merge, tag, clone, patch, list picker, remotes.
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "../ui/Icon";
+import { option } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
+import { DialogFooter } from "../ui/DialogFooter";
 import { showDialog, confirmDialog, inputDialog, notify } from "../ui/overlays";
 import { getState, repo, useApp, runTask } from "../store";
 import { backend } from "../backend";
+import { splitRemoteRef } from "../git/refs";
 import { Check, Radio, ERR_STYLE, errMsg } from "./common";
-
-const cancelBtn = (close: (v?: never) => void) => (
-  <button className="btn" onClick={() => close(undefined)}>
-    Cancel
-  </button>
-);
 
 // ------------------------------------------------------------------ Update Project
 
@@ -37,18 +36,10 @@ function UpdateBody({ initial, close }: { initial: UpdateMethod; close: (v?: Upd
           Rebase the current branch on top of incoming changes
         </Radio>
       </div>
-      <div className="dfooter">
-        <button
-          className="btn primary"
-          onClick={() => {
+      <DialogFooter onOk={() => {
             localStorage.setItem("gv.updateMethod", m);
             close(m);
-          }}
-        >
-          OK
-        </button>
-        {cancelBtn(close)}
-      </div>
+          }} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -87,12 +78,7 @@ function ResetBody({ label, close }: { label: string; target: string; close: (v?
           </div>
         ))}
       </div>
-      <div className="dfooter">
-        <button className="btn primary" onClick={() => close(m)}>
-          Reset
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Reset" onOk={() => close(m)} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -118,7 +104,7 @@ function PullBody({ close }: { close: (v?: PullOptions) => void }) {
   const branches = useApp((s) => s.branches);
   const status = useApp((s) => s.status);
   const upstream = status?.upstream ?? null;
-  const defRemote = (upstream && remotes.find((r) => upstream.startsWith(r.name + "/"))?.name) || remotes.find((r) => r.name === "origin")?.name || remotes[0]?.name || "";
+  const defRemote = (upstream && splitRemoteRef(upstream, remotes.map((r) => r.name)).remote) || remotes.find((r) => r.name === "origin")?.name || remotes[0]?.name || "";
   const [remote, setRemote] = useState(defRemote);
   const remoteBranches = useMemo(() => branches.filter((b) => b.type === "remote" && b.remote === remote).map((b) => b.name.slice(remote.length + 1)), [branches, remote]);
   const defBranch = upstream && upstream.startsWith(remote + "/") ? upstream.slice(remote.length + 1) : status?.branch && remoteBranches.includes(status.branch) ? status.branch : remoteBranches[0] ?? "";
@@ -171,12 +157,7 @@ function PullBody({ close }: { close: (v?: PullOptions) => void }) {
           No commit (--no-commit)
         </Check>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!remote || !branch} onClick={() => close({ remote, branch, ...o })}>
-          Pull
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Pull" disabled={!remote || !branch} onOk={() => close({ remote, branch, ...o })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -232,12 +213,7 @@ function MergeBody({ close }: { close: (v?: MergeOptions) => void }) {
           <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!ref} onClick={() => close({ ref, ...o, message: message.trim() })}>
-          Merge
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Merge" disabled={!ref} onOk={() => close({ ref, ...o, message: message.trim() })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -268,8 +244,8 @@ function TagBody({ rev0, close }: { rev0: string; close: (v?: TagOptions) => voi
     setFmt(undefined);
     let dead = false;
     const t = window.setTimeout(async () => {
-      const r = n.startsWith("-") ? { code: 1 } : await repo().q(["check-ref-format", "refs/tags/" + n], { allowFail: true });
-      if (!dead) setFmt(r.code === 0 ? null : `'${n}' is not a valid tag name`);
+      const ok = await repo().isValidTagName(n);
+      if (!dead) setFmt(ok ? null : `'${n}' is not a valid tag name`);
     }, 120);
     return () => {
       dead = true;
@@ -297,12 +273,7 @@ function TagBody({ rev0, close }: { rev0: string; close: (v?: TagOptions) => voi
         </Check>
         {err && <div style={ERR_STYLE}>{err}</div>}
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={err !== null || !rev.trim()} onClick={() => close({ name: name.trim(), rev: rev.trim(), message: message.trim(), force })}>
-          Create
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Create" disabled={err !== null || !rev.trim()} onOk={() => close({ name: name.trim(), rev: rev.trim(), message: message.trim(), force })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -361,12 +332,7 @@ function CloneBody({ close }: { close: (v?: { url: string; parent: string; name:
           />
         </label>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!url.trim() || !parent.trim() || !name.trim()} onClick={() => close({ url: url.trim(), parent: parent.trim().replace(/\\/g, "/").replace(/\/$/, ""), name: name.trim() })}>
-          Clone
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Clone" disabled={!url.trim() || !parent.trim() || !name.trim()} onOk={() => close({ url: url.trim(), parent: parent.trim().replace(/\\/g, "/").replace(/\/$/, ""), name: name.trim() })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -381,21 +347,11 @@ export function showPatchDialog(title: string, patch: string): Promise<void> {
         <div className="dbody" style={{ minHeight: 0 }}>
           <textarea className="input mono" readOnly style={{ flex: 1, minHeight: 280, whiteSpace: "pre", overflow: "auto" }} value={patch} />
         </div>
-        <div className="dfooter">
-          <button
-            className="btn primary"
-            onClick={async () => {
+        <DialogFooter ok="Copy to Clipboard" onOk={async () => {
               await navigator.clipboard.writeText(patch);
               notify({ type: "info", title: "Patch copied to clipboard" });
               close();
-            }}
-          >
-            Copy to Clipboard
-          </button>
-          <button className="btn" onClick={() => close()}>
-            Close
-          </button>
-        </div>
+            }} cancel="Close" onCancel={() => close()} />
       </>
     ),
     { width: 720, height: 480 },
@@ -414,12 +370,7 @@ function ApplyBody({ initial, close }: { initial: string; close: (v?: string) =>
         <div className="dim">Paste the patch text:</div>
         <textarea className="input mono" style={{ flex: 1, minHeight: 280, whiteSpace: "pre" }} value={text} onChange={(e) => setText(e.target.value)} />
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!text.trim()} onClick={() => close(text.endsWith("\n") ? text : text + "\n")}>
-          Apply
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok="Apply" disabled={!text.trim()} onOk={() => close(text.endsWith("\n") ? text : text + "\n")} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -467,10 +418,11 @@ function PickBody({ items, opts, close }: { items: PickItem[]; opts: { prompt?: 
             }
           }}
         />
-        <div ref={listRef} className="list" style={{ flex: 1, border: "1px solid var(--border-2)", borderRadius: 4 }}>
+        <div ref={listRef} role="listbox" aria-label="Results" className="list" style={{ flex: 1, border: "1px solid var(--border-2)", borderRadius: 4 }}>
           {shown.map((i, n) => (
             <div
               key={i.id}
+              {...option(n === sel)}
               className={"trow" + (n === sel ? " sel" : "")}
               style={{ height: 24, paddingLeft: 8, gap: 8 }}
               ref={(el) => {
@@ -487,12 +439,7 @@ function PickBody({ items, opts, close }: { items: PickItem[]; opts: { prompt?: 
           {shown.length === 0 && <div className="empty-text">Nothing found</div>}
         </div>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!ok} onClick={() => close(ok)}>
-          {opts.okText ?? "OK"}
-        </button>
-        {cancelBtn(close)}
-      </div>
+      <DialogFooter ok={opts.okText ?? "OK"} disabled={!ok} onOk={() => close(ok)} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -507,33 +454,29 @@ function RemotesBody({ close }: { close: () => void }) {
   const remotes = useApp((s) => s.remotes);
   const [sel, setSel] = useState<string>("");
   const cur = remotes.find((r) => r.name === sel);
-  const run = async (title: string, args: string[]) => {
-    await runTask(title, async () => {
-      await repo().run(args);
-    });
-  };
+  const nav = useSimpleListNav(remotes.map((r) => r.name), [sel], ([n]) => setSel(n), true);
   const add = async () => {
     const name = await inputDialog("Define Remote", "Name:", remotes.length ? "" : "origin", { validate: (v) => (remotes.some((r) => r.name === v.trim()) ? "Remote already exists" : null) });
     if (!name) return;
     const url = await inputDialog("Define Remote", "URL:");
     if (!url) return;
-    await run("Adding remote", ["remote", "add", name.trim(), url.trim()]);
+    await runTask("Adding remote", () => repo().addRemote(name.trim(), url.trim()));
   };
   const edit = async () => {
     if (!cur) return;
     const url = await inputDialog("Edit Remote", `URL of '${cur.name}':`, cur.fetchUrl);
-    if (url) await run("Updating remote", ["remote", "set-url", cur.name, url.trim()]);
+    if (url) await runTask("Updating remote", () => repo().setRemoteUrl(cur.name, url.trim()));
   };
   const remove = async () => {
     if (!cur) return;
-    if (await confirmDialog("Remove Remote", `Remove remote '${cur.name}'?`, "Remove")) await run("Removing remote", ["remote", "remove", cur.name]);
+    if (await confirmDialog("Remove Remote", `Remove remote '${cur.name}'?`, "Remove")) await runTask("Removing remote", () => repo().removeRemote(cur.name));
   };
   return (
     <>
       <div className="dbody" style={{ minHeight: 0 }}>
-        <div className="list" style={{ flex: 1, border: "1px solid var(--border-2)", borderRadius: 4 }}>
-          {remotes.map((r) => (
-            <div key={r.name} className={"trow" + (sel === r.name ? " sel" : "")} style={{ height: 26, paddingLeft: 8, gap: 12 }} onMouseDown={() => setSel(r.name)} onDoubleClick={edit}>
+        <div className="list" style={{ flex: 1, border: "1px solid var(--border-2)", borderRadius: 4 }} tabIndex={0} role="listbox" aria-label="Remotes" onKeyDown={nav.key}>
+          {remotes.map((r, i) => (
+            <div key={r.name} {...option(sel === r.name)} className={"trow" + (sel === r.name ? " sel" : "")} style={{ height: 26, paddingLeft: 8, gap: 12 }} onMouseDown={(e) => nav.mouseDown(e, i)} onDoubleClick={edit}>
               <b style={{ fontWeight: 500, width: 100 }}>{r.name}</b>
               <span className="dim">{r.fetchUrl}</span>
             </div>
@@ -541,22 +484,22 @@ function RemotesBody({ close }: { close: () => void }) {
           {remotes.length === 0 && <div className="empty-text">No remotes defined</div>}
         </div>
       </div>
-      <div className="dfooter">
-        <div className="left">
-          <button className="btn" onClick={add}>
-            +
-          </button>
-          <button className="btn" disabled={!cur} onClick={remove}>
-            −
-          </button>
-          <button className="btn" disabled={!cur} onClick={edit}>
-            Edit
-          </button>
-        </div>
-        <button className="btn primary" onClick={() => close()}>
-          OK
-        </button>
-      </div>
+      <DialogFooter
+        onOk={() => close()}
+        left={
+          <>
+            <button className="btn" title="Add Remote" onClick={add}>
+              <Icon name="add" />
+            </button>
+            <button className="btn" title="Remove Remote" disabled={!cur} onClick={remove}>
+              <Icon name="remove" />
+            </button>
+            <button className="btn" disabled={!cur} onClick={edit}>
+              Edit
+            </button>
+          </>
+        }
+      />
     </>
   );
 }

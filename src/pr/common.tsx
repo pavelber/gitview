@@ -1,5 +1,7 @@
 // Shared bits of the Pull Requests UI: state icon/badge, PR data cache, GitHub login panel.
-import { GIT_SIGN_IN } from "../github/auth";
+import { logout, GIT_SIGN_IN } from "../github/auth";
+import { IS_MAC, IS_WIN } from "../system/programs";
+import { DialogFooter } from "../ui/DialogFooter";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { PrState, GhRepo } from "../github/api";
 import { loginWithToken, loginWithGit } from "../github/api";
@@ -35,7 +37,7 @@ export function StateBadge({ state }: { state: PrState }) {
 
 export function LabelChip({ name, color }: { name: string; color: string }) {
   return (
-    <span className="pr-label" style={{ background: `#${color}33`, borderColor: `#${color}aa`, color: `#${color}` }}>
+    <span className="pr-label" style={{ background: `#${color}33`, borderColor: `#${color}aa`, color: `color-mix(in srgb, #${color} 45%, white)` }}>
       {name}
     </span>
   );
@@ -100,7 +102,7 @@ export function LoginPanel({ gh, message }: { gh: GhRepo; message?: string }) {
       <div>
         Log in to <b>{gh.host}</b> to see pull requests of {gh.owner}/{gh.name}
       </div>
-      {message && <div className="dim" style={{ fontSize: 12 }}>{message}</div>}
+      {message && <div className="dim" style={{ fontSize: "var(--fs-md)" }}>{message}</div>}
       <div className="row" style={{ gap: 8 }}>
         <button className="btn primary" onClick={() => gitLogin(gh)} title={`Uses the GitHub sign-in of ${GIT_SIGN_IN}; git push gets it too`}>
           Log In with Git…
@@ -132,6 +134,10 @@ export async function gitLogin(gh: GhRepo) {
   }
 }
 
+export async function logOut(gh: GhRepo) {
+  if (!(await logout(gh.host))) notify({ type: "warning", title: "Logged out, but the saved token was not deleted", message: "Delete the GitViewer entry in the system's password store by hand." });
+}
+
 export function tokenDialog(gh: GhRepo) {
   return showDialog<void>("Log In with Token", (close) => <TokenBody gh={gh} close={close} />, { width: 460 });
 }
@@ -145,8 +151,9 @@ function TokenBody({ gh, close }: { gh: GhRepo; close: () => void }) {
     setBusy(true);
     setErr("");
     try {
-      const login = await loginWithToken(gh.host, gh.apiBase, token.trim());
-      notify({ type: "info", title: `Logged in to ${gh.host} as ${login}` });
+      const { login, saved } = await loginWithToken(gh.host, gh.apiBase, token.trim());
+      if (saved) notify({ type: "info", title: `Logged in to ${gh.host} as ${login}` });
+      else notify({ type: "warning", title: `Logged in to ${gh.host} as ${login}`, message: "The token could not be saved in the system's password store. GitViewer will ask for it again after a restart." });
       close();
     } catch (e: any) {
       setErr(String(e?.message || e));
@@ -161,23 +168,16 @@ function TokenBody({ gh, close }: { gh: GhRepo; close: () => void }) {
           Token
           <input className="input" type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} />
         </label>
-        <div className="dim" style={{ fontSize: 12 }}>
+        <div className="dim" style={{ fontSize: "var(--fs-md)" }}>
           Needs the <code>repo</code> scope.{" "}
-          <span className="link" onClick={() => backend.openUrl(newTokenUrl)}>
+          <button className="link" onClick={() => backend.openUrl(newTokenUrl)}>
             Generate…
-          </span>{" "}
-          GitViewer keeps the token on this computer. Usually not needed: GitViewer uses the GitHub sign-in that git already has.
+          </button>{" "}
+          GitViewer keeps the token in {IS_WIN ? "Windows Credential Manager" : IS_MAC ? "the macOS Keychain" : "memory until it is closed"}. Usually not needed: GitViewer uses the GitHub sign-in that git already has.
         </div>
         {err && <div style={{ color: "var(--error)" }}>{err}</div>}
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={!token.trim() || busy} onClick={ok}>
-          Log In
-        </button>
-        <button className="btn" onClick={() => close()}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter ok="Log In" disabled={!token.trim() || busy} onOk={ok} onCancel={() => close()} />
     </>
   );
 }

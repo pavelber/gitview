@@ -1,5 +1,4 @@
 // Runs the TypeScript modules of the app under Node, with real git in temporary repositories.
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,17 +8,17 @@ import { createServer } from "vite";
 globalThis.window ??= {};
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
-const server = await createServer({ configFile: false, logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
+const server = await createServer({ configFile: false, logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
 const dirs = [];
 after(async () => {
   await server.close();
-  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 20 });
 });
 
 export const load = (file) => server.ssrLoadModule("/src/" + file);
 
-const ENV = {
-  ...process.env,
+// No user or system git configuration, a fixed identity.
+Object.assign(process.env, {
   LANG: "C.UTF-8",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
@@ -27,42 +26,38 @@ const ENV = {
   GIT_AUTHOR_EMAIL: "t@example.com",
   GIT_COMMITTER_NAME: "T",
   GIT_COMMITTER_EMAIL: "t@example.com",
-};
+});
 
-function run(cwd, args, input, env) {
-  return new Promise((resolve) => {
-    const p = spawn("git", args, { cwd, env: { ...ENV, ...env }, windowsHide: true });
-    const out = [];
-    const err = [];
-    p.stdout.on("data", (d) => out.push(d));
-    p.stderr.on("data", (d) => err.push(d));
-    p.on("error", (e) => resolve({ code: -1, stdout: "", stderr: String(e) }));
-    p.on("close", (code) => resolve({ code, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString() }));
-    p.stdin.end(input ?? "");
-  });
-}
+/** The commands of the dev bridge, by the names of the Rust ones. */
+export const native = (await server.ssrLoadModule("/dev/bridge.ts")).devBridge().api.commands;
 
 const { backend } = await load("backend.ts");
 Object.assign(backend, {
-  gitRun: run,
-  readTextFile: async (p) => (fs.existsSync(p) ? { content: fs.readFileSync(p, "utf8"), binary: false, size: 0, exists: true, utf8: true } : { content: "", binary: false, size: 0, exists: false, utf8: true }),
-  writeTextFile: async (p, content) => fs.writeFileSync(p, content),
-  removePath: async (p) => fs.rmSync(p, { recursive: true, force: true }),
+  gitRun: (cwd, args, o = {}) => native.git_run({ cwd, args, ...o }),
+  procKill: (jobId) => native.proc_kill({ jobId }),
+  readTextFile: (path) => native.read_text_file({ path }),
+  writeTextFile: (path, content) => native.write_text_file({ path, content }),
+  removePath: (path) => native.remove_path({ path }),
   writeTempFile: async (content) => {
-    const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gv-test-")), "f");
-    dirs.push(path.dirname(p));
-    fs.writeFileSync(p, content);
+    const p = await native.write_temp_file({ content });
+    dirs.push(p);
     return p;
   },
 });
 export const git = await load("git/repo.ts");
 
-/** A new repository with the given files committed. */
-export async function newRepo(files = { "a.txt": "a\n", "b.txt": "b\n" }) {
+/** An empty folder that is deleted after the tests. */
+export function newDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gv-test-"));
   dirs.push(dir);
+  return dir;
+}
+
+/** A new repository with the given files committed. */
+export async function newRepo(files = { "a.txt": "a\n", "b.txt": "b\n" }) {
+  const dir = newDir();
   const g = async (...args) => {
-    const r = await run(dir, args);
+    const r = await native.git_run({ cwd: dir, args });
     if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr || r.stdout}`);
     return r.stdout.trim();
   };

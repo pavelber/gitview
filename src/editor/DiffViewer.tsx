@@ -324,11 +324,11 @@ export function DiffViewer({ tabId, chain, index, focus, hideToolbar }: { tabId:
           <Icon name="collapseAll" />
         </button>
         <span className="grow" />
-        <span className="dim" style={{ paddingRight: 10, fontSize: 12 }}>
+        <span className="dim" style={{ paddingRight: 10, fontSize: "var(--fs-md)" }}>
           {info.error ? info.error : info.binary ? "Binary files" : info.identical ? "Contents are identical" : `${info.changes} difference${info.changes === 1 ? "" : "s"}`}
         </span>
       </div>
-      <div className="row" style={{ height: 26, fontSize: 12, color: "var(--text-2)", borderBottom: "1px solid var(--border-2)", flex: "none" }}>
+      <div className="row" style={{ height: 26, fontSize: "var(--fs-md)", color: "var(--text-2)", borderBottom: "1px solid var(--border-2)", flex: "none" }}>
         <div className="ellipsis" style={{ flex: 1, padding: "0 10px" }} title={req.left.path}>
           {sideLabel(req.left)}
         </div>

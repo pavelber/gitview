@@ -4,6 +4,7 @@
 //   Files  — file by file in your own order, each file with its own short explanation.
 // In Route and Files the diff shows the explanation notes above the code; the current one is highlighted.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { clickable } from "../../ui/a11y";
 import type { PrData } from "../model";
 import { diffChain } from "../model";
 import { DiffViewer } from "../../editor/DiffViewer";
@@ -81,7 +82,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
   const lang = x.meta.language;
 
   const modeSwitch = (
-    <span className="ai-mode">
+    <span className="ai-mode" role="radiogroup" aria-label="View">
       {(
         [
           ["map", "Map", "The whole pull request on one page: what it does, before → after, what to double-check"],
@@ -89,7 +90,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
           ["files", "Files", "File by file, in your own order"],
         ] as const
       ).map(([m, label, tip]) => (
-        <span key={m} className={"seg" + (mode === m ? " on" : "")} onClick={() => setMode(m)} title={tip}>
+        <span key={m} className={"seg" + (mode === m ? " on" : "")} {...clickable(() => setMode(m), "radio")} aria-checked={mode === m} title={tip}>
           {label}
         </span>
       ))}
@@ -97,7 +98,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
   );
   const tools = (
     <>
-      <span className="ai-lang" title={`Explanations in ${lang}, written by ${x.meta.agent}. Change the language in Settings.`} onClick={() => openSettings("ai")}>
+      <span className="ai-lang" title={`Explanations in ${lang}, written by ${x.meta.agent}. Change the language in Settings.`} {...clickable(() => openSettings("ai"))}>
         {LANG_SHORT[lang] ?? lang.slice(0, 2).toUpperCase()}
       </span>
       <button
@@ -216,7 +217,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
           {mode === "route" ? (
             <>
               <div className="pr-progress">
-                <div style={{ width: `${route.length ? ((step + 1) * 100) / route.length : 0}%`, background: "#a77bea" }} />
+                <div style={{ width: `${route.length ? ((step + 1) * 100) / route.length : 0}%`, background: "var(--ai)" }} />
               </div>
               <span className="dim">
                 {Math.min(step + 1, route.length)}/{route.length} steps
@@ -245,7 +246,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
                 const active = current?.chapter === ci;
                 const [kind, color] = KIND_LABEL[c.kind] ?? KIND_LABEL.behavior;
                 return (
-                  <div key={c.id} className={"ai-chapter" + (active ? " active" : "")} onClick={() => !active && c.anchors.length > 0 && setStep(route.findIndex((s) => s.chapter === ci))}>
+                  <div key={c.id} className={"ai-chapter" + (active ? " active" : "")} {...clickable(() => !active && c.anchors.length > 0 && setStep(route.findIndex((s) => s.chapter === ci)))} aria-expanded={active}>
                     <div className="ai-chapter-title">
                       <span className="ai-num">{ci + 1}</span>
                       <Prose text={c.title} />
@@ -261,7 +262,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
                         <div className="ai-steps">
                           {route.map((n, si) =>
                             n.chapter !== ci ? null : (
-                              <div key={n.id} className={"ai-step" + (si === step ? " on" : "")} onClick={(e) => (e.stopPropagation(), setStep(si))}>
+                              <div key={n.id} className={"ai-step" + (si === step ? " on" : "")} {...clickable((e) => (e.stopPropagation(), setStep(si)))}>
                                 <div className="ai-step-loc">
                                   {n.a.path.split("/").pop()}:{n.a.start}
                                   {n.a.end !== n.a.start ? `–${n.a.end}` : ""} {n.a.side === "left" ? "(removed)" : ""}
@@ -284,11 +285,12 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
                   <div
                     key={f.path}
                     className={"ai-file-row" + (active ? " active" : "")}
-                    onClick={() => {
+                    {...clickable(() => {
                       if (active) return;
                       setFileIdx(fi);
                       setFileNote(0);
-                    }}
+                    })}
+                    aria-expanded={active}
                   >
                     <div className="ai-file-head">
                       <input
@@ -326,7 +328,7 @@ function Guide({ d, x }: { d: PrData; x: Explanation }) {
                     {active && notes.length > 0 && (
                       <div className="ai-steps">
                         {notes.map((n, ni) => (
-                          <div key={n.id} className={"ai-step" + (ni === fileNote ? " on" : "")} onClick={(e) => (e.stopPropagation(), setFileNote(ni))}>
+                          <div key={n.id} className={"ai-step" + (ni === fileNote ? " on" : "")} {...clickable((e) => (e.stopPropagation(), setFileNote(ni)))}>
                             <div className="ai-step-loc">
                               {n.a.start}
                               {n.a.end !== n.a.start ? `–${n.a.end}` : ""} {n.a.side === "left" ? "(removed)" : ""}

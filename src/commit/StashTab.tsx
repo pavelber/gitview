@@ -147,7 +147,7 @@ export function StashTab() {
 
   return (
     <div className="cm-col">
-      <div className="toolbar">
+      <div className="toolbar" style={{ flexWrap: "wrap" }}>
         {sBtn("refresh", "Refresh Stashes", () => void refreshAll())}
         <span className="tsep" />
         <button className="tbtn" disabled={!stash} onClick={() => stash && apply(stash, false)}>

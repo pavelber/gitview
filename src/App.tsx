@@ -1,7 +1,8 @@
 // Main window: header (project + branch widgets, VCS actions), tool window stripes,
 // Project/Commit tool windows on the left, editor in the center, Git tool window at the bottom.
 import { withKeys, MAC_UI } from "./system/keys";
-import React, { useEffect, useRef } from "react";
+import { clickable, tab as tabProps } from "./ui/a11y";
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import "./styles/app.css";
 import { OverlayHost, notify } from "./ui/overlays";
 import { useApp, openRepository, startPolling, getState, refreshAll } from "./store";
@@ -16,7 +17,9 @@ import { Icon } from "./ui/Icon";
 import { backend } from "./backend";
 import { dispatchShortcut, registerCommand, registerShortcut } from "./actions/registry";
 import { openProject } from "./project/openProject";
-import { initGitActions, showBranchesPopup, showVcsMenu, actions } from "./actions/gitActions";
+import { actions } from "./actions/gitActions";
+import { initGitActions, showBranchesPopup, showVcsMenu } from "./actions/gitMenus";
+import { gitJobs } from "./git/exec";
 import { PullRequestsWindow, chooseRepo } from "./pr/PullRequestsWindow";
 import { PrIcon } from "./pr/common";
 import { parseRepoInput } from "./github/api";
@@ -126,16 +129,16 @@ function Header() {
   const op = status?.operation;
   return (
     <div className="header">
-      <div className="widget" onClick={(e) => showVcsMenu(e.currentTarget.getBoundingClientRect())} title="Main Menu">
+      <div className="widget" {...clickable((e) => showVcsMenu(e.currentTarget.getBoundingClientRect()))} aria-haspopup="menu" aria-label="Main Menu" title="Main Menu">
         ☰
       </div>
-      <div className="widget" onClick={(e) => actions.openRepositoryDialog(e.currentTarget.getBoundingClientRect())}>
+      <div className="widget" {...clickable((e) => actions.openRepositoryDialog(e.currentTarget.getBoundingClientRect()))} aria-haspopup="menu">
         <span className="proj-icon">{(r?.name || "?").slice(0, 2).toUpperCase()}</span>
         <span>{r?.name || "No project"}</span>
         <span className="chev">▾</span>
       </div>
       {r && (
-        <div ref={branchRef} className="widget" title={withKeys("Git Branches (Ctrl+Shift+`)")} onClick={(e) => showBranchesPopup(e.currentTarget.getBoundingClientRect())}>
+        <div ref={branchRef} className="widget" title={withKeys("Git Branches (Ctrl+Shift+`)")} {...clickable((e) => showBranchesPopup(e.currentTarget.getBoundingClientRect()))} aria-haspopup="menu">
           <Icon name="branch" />
           <span>{status ? status.branch ?? (status.oid ? status.oid.slice(0, 8) : "No commits") : "…"}</span>
           {status && status.behind > 0 && <span style={{ color: "var(--link)" }} title={`${status.behind} incoming commits`}>↓{status.behind}</span>}
@@ -206,18 +209,18 @@ function Workspace() {
 function Stripe({ left, bottom }: { left: LeftTool; bottom: boolean }) {
   const changes = useApp((s) => s.status?.files.length ?? 0);
   return (
-    <div className="stripe">
-      <div className={"sbtn" + (left === "project" ? " active" : "")} title={withKeys("Project (Alt+1)")} onClick={() => toggleLeft("project")}>
+    <div className="stripe" role="toolbar" aria-label="Tool windows" aria-orientation="vertical">
+      <div className={"sbtn" + (left === "project" ? " active" : "")} title={withKeys("Project (Alt+1)")} {...clickable(() => toggleLeft("project"))} aria-pressed={left === "project"}>
         <Icon name="toolwindows/project" size={20} />
       </div>
-      <div className={"sbtn" + (left === "commit" ? " active" : "")} title={`${withKeys("Commit (Alt+0)")}${changes ? ` — ${changes} changes` : ""}`} onClick={() => toggleLeft("commit")}>
+      <div className={"sbtn" + (left === "commit" ? " active" : "")} title={`${withKeys("Commit (Alt+0)")}${changes ? ` — ${changes} changes` : ""}`} {...clickable(() => toggleLeft("commit"))} aria-pressed={left === "commit"}>
         <Icon name="toolwindows/commit" size={20} />
       </div>
-      <div className={"sbtn" + (left === "pr" ? " active" : "")} title="Pull Requests" onClick={() => toggleLeft("pr")}>
+      <div className={"sbtn" + (left === "pr" ? " active" : "")} title="Pull Requests" {...clickable(() => toggleLeft("pr"))} aria-pressed={left === "pr"}>
         <PrIcon size={20} color="currentColor" />
       </div>
       <div className="fill" />
-      <div className={"sbtn" + (bottom ? " active" : "")} title={withKeys("Git (Alt+9)")} onClick={() => toggleGitWindow()}>
+      <div className={"sbtn" + (bottom ? " active" : "")} title={withKeys("Git (Alt+9)")} {...clickable(() => toggleGitWindow())} aria-pressed={bottom}>
         <Icon name="toolwindows/vcs" size={20} />
       </div>
     </div>
@@ -230,14 +233,16 @@ function GitToolWindow() {
   const tab = tabs.find((t) => t.id === active) ?? tabs[0];
   return (
     <div className="toolwindow">
-      <div className="tw-header">
+      <div className="tw-header" role="tablist" aria-label="Git tool window">
         <span className="tw-title">Git</span>
         {tabs.map((t) => (
-          <div key={t.id} className={"tw-tab" + (t.id === tab.id ? " active" : "")} onMouseDown={() => showGitTab(t.id)}>
+          <div key={t.id} className={"tw-tab" + (t.id === tab.id ? " active" : "")} {...tabProps(t.id === tab.id, () => showGitTab(t.id))} onMouseDown={() => showGitTab(t.id)}>
             <span>{t.title}</span>
             {t.closable && (
               <span
                 className="close"
+                role="button"
+                aria-label={`Close ${t.title}`}
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   closeGitTab(t.id);
@@ -249,7 +254,7 @@ function GitToolWindow() {
           </div>
         ))}
         <span className="grow" />
-        <button className="tbtn" title={withKeys("Hide (Shift+Esc)")} onClick={() => toggleGitWindow()}>
+        <button className="tbtn" title={withKeys("Hide (Shift+Esc)")} aria-label="Hide" onClick={() => toggleGitWindow()}>
           —
         </button>
       </div>
@@ -269,13 +274,21 @@ function StatusBar() {
   const r = useApp((s) => s.repo);
   const status = useApp((s) => s.status);
   const tasks = useApp((s) => s.tasks);
+  const jobs = useSyncExternalStore(gitJobs.subscribe, gitJobs.running);
   return (
     <div className="statusbar">
       <span className="item">{r ? r.root : ""}</span>
       <span className="grow" />
-      {tasks.length > 0 && <span className="item">{tasks[0]}…</span>}
+      <span className="item" role="status">
+        {tasks.length > 0 && `${tasks[0]}…`}
+        {jobs.length > 0 && (
+          <button className="tbtn" title="Cancel" onClick={() => void gitJobs.cancelAll()}>
+            <Icon name="close" />
+          </button>
+        )}
+      </span>
       {r && status && (
-        <span className="item clickable" onClick={(e) => showBranchesPopup(e.currentTarget.getBoundingClientRect(), true)}>
+        <span className="item clickable" {...clickable((e) => showBranchesPopup(e.currentTarget.getBoundingClientRect(), true))} aria-haspopup="menu">
           <Icon name="branch" size={14} /> {status.branch ?? (status.oid?.slice(0, 8) || "")}
         </span>
       )}
@@ -304,7 +317,7 @@ function NoRepo({ onPullRequests }: { onPullRequests: () => void }) {
   return (
     <div className="welcome" style={{ flex: 1 }}>
       <div className="col" style={{ gap: 12, alignItems: "stretch", minWidth: 420 }}>
-        <div style={{ fontSize: 20, color: "var(--text)", marginBottom: 8 }}>Welcome to GitViewer</div>
+        <div style={{ fontSize: "var(--fs-xl)", color: "var(--text)", marginBottom: 8 }}>Welcome to GitViewer</div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn primary" onClick={() => actions.openRepositoryDialog()}>
             Open...
@@ -326,7 +339,7 @@ function NoRepo({ onPullRequests }: { onPullRequests: () => void }) {
         </div>
         {recent.length > 0 && <div className="dim" style={{ marginTop: 12 }}>Recent projects</div>}
         {recent.map((p) => (
-          <div key={p} className="trow" style={{ cursor: "pointer", borderRadius: 4 }} onClick={() => openProject(p)}>
+          <div key={p} className="trow" style={{ cursor: "pointer", borderRadius: 4 }} {...clickable(() => void openProject(p))}>
             <span className="label" style={{ color: "var(--text)" }}>{p.split("/").pop()}</span>
             <span className="hint">{p}</span>
           </div>

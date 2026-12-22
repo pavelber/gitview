@@ -1,6 +1,7 @@
 // "Map" mode of the review guide: the whole PR on one page — what it does, behaviour before → after,
 // intents (each linking to its code), what the lines are, risks, reading order.
 import React from "react";
+import { clickable } from "../../ui/a11y";
 import type { PrData } from "../model";
 import { DetailSwitch, KIND_LABEL, Prose, Sparkle, useDetail } from "./ui";
 import type { Explanation, FileCategory } from "./types";
@@ -106,7 +107,7 @@ export function ChangeMap({ d, x, embed }: { d: PrData; x: Explanation; embed?: 
                   key={c.id}
                   className={"ai-intent" + (embed ? " clickable" : "")}
                   style={{ borderTopColor: color }}
-                  onClick={() => embed?.openChapter(ci)}
+                  {...(embed && clickable(() => embed.openChapter(ci)))}
                   title={embed ? "Start the route at this chapter" : undefined}
                 >
                   <div className="ai-intent-title">
@@ -123,7 +124,7 @@ export function ChangeMap({ d, x, embed }: { d: PrData; x: Explanation; embed?: 
                   )}
                   <div className="ai-files">
                     {files.map((f) => (
-                      <span key={f} className="ai-file" onClick={(e) => (e.stopPropagation(), open(f))} title={f}>
+                      <span key={f} className="ai-file" {...clickable((e) => (e.stopPropagation(), open(f)))} title={f}>
                         {f.split("/").pop()}
                       </span>
                     ))}
@@ -143,7 +144,7 @@ export function ChangeMap({ d, x, embed }: { d: PrData; x: Explanation; embed?: 
               <div>
                 <Prose text={r.text} />
                 {r.anchor && (
-                  <div className="ai-file inline" onClick={() => open(r.anchor!.path, r.anchor!.start)}>
+                  <div className="ai-file inline" {...clickable(() => open(r.anchor!.path, r.anchor!.start))}>
                     {r.anchor.path.split("/").pop()}:{r.anchor.start}
                   </div>
                 )}
@@ -156,7 +157,7 @@ export function ChangeMap({ d, x, embed }: { d: PrData; x: Explanation; embed?: 
           <section className="ai-card">
             <h3>Reading order</h3>
             {x.readingOrder.map((r, i) => (
-              <div key={r.path} className="ai-order" onClick={() => open(r.path)} title={r.path}>
+              <div key={r.path} className="ai-order" {...clickable(() => open(r.path))} title={r.path}>
                 <span className="ai-num small">{i + 1}</span>
                 <span className="ai-order-file">{r.path.split("/").pop()}</span>
                 <span className="dim ellipsis">

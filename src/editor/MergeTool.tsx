@@ -84,8 +84,12 @@ interface Block {
   theirsL: string[];
   id: string;
   state: BState;
-  ignored: boolean;
+  /** Sides the user turned down. */
+  rejected: { left: boolean; right: boolean };
 }
+
+/** The base text stays on purpose: every side that changed it was turned down. */
+const keepsBase = (b: Block) => b.state === "base" && (b.r.kind === "right" || b.rejected.left) && (b.r.kind === "left" || b.rejected.right);
 
 interface MergeData {
   bom: string;
@@ -122,8 +126,8 @@ export async function mergeLabels(): Promise<{ left: string; right: string }> {
       const onto = (await readRef("rebase-merge/onto")) ?? (await readRef("rebase-apply/onto"));
       let up = onto ? onto.slice(0, 8) : "upstream";
       if (onto) {
-        const n = await r.q(["name-rev", "--name-only", "--no-undefined", onto], { allowFail: true });
-        if (n.code === 0 && n.stdout.trim()) up = n.stdout.trim().replace(/~\d+$/, "");
+        const n = await r.nameRev(onto);
+        if (n) up = n.replace(/~\d+$/, "");
       }
       return { left: `Changes from ${up}`, right: "Your changes" };
     }
@@ -265,12 +269,13 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
       else if (txt === key(b.theirsL)) st = "right";
       else if (txt === key([...b.oursL, ...b.theirsL]) || txt === key([...b.theirsL, ...b.oursL])) st = "both";
       else st = "edited";
-      if (st !== "base") b.ignored = false;
+      if (st !== "base" && st !== "right") b.rejected.left = false;
+      if (st !== "base" && st !== "left") b.rejected.right = false;
       b.state = st;
     }
   }, []);
 
-  const unresolved = () => blocks.current.filter((b) => b.r.kind === "conflict" && b.state === "base" && !b.ignored);
+  const unresolved = () => blocks.current.filter((b) => b.r.kind === "conflict" && b.state === "base" && !keepsBase(b));
 
   const refreshVisuals = useCallback(() => {
     const m = ed.current.center?.getModel();
@@ -300,7 +305,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
       const r = m.getDecorationRange(b.id);
       if (!r) continue;
       const len = r.endLineNumber - r.startLineNumber;
-      const unres = b.state === "base" && !b.ignored;
+      const unres = b.state === "base" && !keepsBase(b);
       const cls = b.r.kind === "conflict" ? (unres ? "mt-conflict" : "mt-resolved") : unres ? "mt-" + sideType(b.r.bLen, b.r.kind === "left" ? b.r.oLen : b.r.tLen) : "mt-resolved";
       if (len > 0) c.push({ range: new monaco.Range(r.startLineNumber, 1, r.endLineNumber - 1, 1), options: { isWholeLine: true, className: cls } });
       else {
@@ -311,35 +316,45 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
     decos.current.center?.set(c);
   }, []);
 
-  const replaceBlock = (b: Block, lines: string[], ignored = false) => {
+  const replaceBlock = (b: Block, lines: string[]) => {
     const e = ed.current.center!;
-    const m = model();
     const r = blockRange(b);
     e.pushUndoStop();
     e.executeEdits("merge", [{ range: new monaco.Range(r.startLineNumber, 1, r.endLineNumber, 1), text: linesToText(lines).replace(/\n/g, data.eol) }]);
     e.pushUndoStop();
     setRange(b, r.startLineNumber, lines.length);
     recompute();
-    b.ignored = ignored && b.state === "base";
     refreshVisuals();
     bump();
-    void m;
   };
   const acceptLeft = (b: Block) => replaceBlock(b, b.oursL);
   const acceptRight = (b: Block) => replaceBlock(b, b.theirsL);
   const acceptBoth = (b: Block, leftFirst: boolean) => replaceBlock(b, leftFirst ? [...b.oursL, ...b.theirsL] : [...b.theirsL, ...b.oursL]);
-  const ignore = (b: Block) => replaceBlock(b, b.baseL, true);
+  const takeBase = (b: Block) => {
+    replaceBlock(b, b.baseL);
+    b.rejected = { left: true, right: true };
+    refreshVisuals();
+    bump();
+  };
+  /** Turn down the change of one side; what was taken from the other side or typed by hand stays. */
+  const reject = (b: Block, side: "left" | "right") => {
+    if (b.state === side) replaceBlock(b, b.baseL);
+    else if (b.state === "both") replaceBlock(b, side === "left" ? b.theirsL : b.oursL);
+    b.rejected[side] = true;
+    refreshVisuals();
+    bump();
+  };
 
   const applyNonConflicting = (which: "left" | "right" | "all") => {
     for (const b of blocks.current) {
-      if (b.state !== "base" || b.ignored) continue;
+      if (b.state !== "base" || keepsBase(b)) continue;
       if (b.r.kind === "left" && which !== "right") replaceBlock(b, b.oursL);
       else if (b.r.kind === "right" && which !== "left") replaceBlock(b, b.theirsL);
     }
   };
   const resolveSimple = () => {
     const strip = (ls: string[]) => ls.map((l) => l.replace(/\s+/g, "")).join("\n");
-    for (const b of blocks.current) if (b.r.kind === "conflict" && b.state === "base" && !b.ignored && strip(b.oursL) === strip(b.theirsL)) replaceBlock(b, b.oursL);
+    for (const b of blocks.current) if (b.r.kind === "conflict" && b.state === "base" && !keepsBase(b) && strip(b.oursL) === strip(b.theirsL)) replaceBlock(b, b.oursL);
   };
 
   const setWhole = (side: "left" | "right") => {
@@ -350,7 +365,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
       const start = side === "left" ? b.r.oStart : b.r.tStart;
       const len = side === "left" ? b.r.oLen : b.r.tLen;
       setRange(b, start + 1, len);
-      b.ignored = false;
+      b.rejected = { left: false, right: false };
     }
     recompute();
     refreshVisuals();
@@ -455,7 +470,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
       theirsL: data.theirs.slice(p.r.tStart, p.r.tStart + p.r.tLen),
       id: C.m.deltaDecorations([], [{ range: new monaco.Range(p.start + 1, 1, p.start + 1 + p.len, 1), options: TRACK }])[0],
       state: "base",
-      ignored: false,
+      rejected: { left: false, right: false },
     }));
     recompute();
     refreshVisuals();
@@ -492,7 +507,7 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
             { text: "Accept Right", action: () => acceptRight(b) },
             { text: "Accept Both (Left, then Right)", hidden: b.r.kind !== "conflict", action: () => acceptBoth(b, true) },
             { text: "Accept Both (Right, then Left)", hidden: b.r.kind !== "conflict", action: () => acceptBoth(b, false) },
-            { text: "Ignore (use base)", action: () => ignore(b) },
+            { text: "Ignore (use base)", action: () => takeBase(b) },
             "-",
           ]
         : [];
@@ -596,13 +611,12 @@ function MergeEditor({ path, data }: { path: string; data: MergeData }) {
         .map((b, i) => {
           const y = pos(pane, pane === "left" ? b.r.oStart : b.r.tStart);
           const applied = b.state === (pane === "left" ? "left" : "right") || b.state === "both";
-          const canIgnore = b.state !== "base" || (b.r.kind === "conflict" && !b.ignored);
           return (
             <div key={i} className="mt-btns" style={{ top: y, flexDirection: pane === "left" ? "row" : "row-reverse" }}>
               <button className="mt-btn" title={pane === "left" ? "Accept Left" : "Accept Right"} disabled={applied} onClick={() => (pane === "left" ? acceptLeft(b) : acceptRight(b))}>
                 {pane === "left" ? "»" : "«"}
               </button>
-              <button className="mt-btn" title="Ignore" disabled={!canIgnore} onClick={() => ignore(b)}>{"✕"}</button>
+              <button className="mt-btn" title={pane === "left" ? "Ignore Left" : "Ignore Right"} disabled={b.rejected[pane]} onClick={() => reject(b, pane)}>{"✕"}</button>
             </div>
           );
         })}

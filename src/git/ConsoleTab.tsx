@@ -1,6 +1,6 @@
 // Git tool window > Console tab: every git command executed, with output (like JetBrains).
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { gitConsole } from "./repo";
+import { gitConsole } from "./exec";
 
 let version = 0;
 gitConsole.subscribe(() => version++);
@@ -22,7 +22,7 @@ export function ConsoleTab() {
       <div
         ref={ref}
         className="grow mono selectable"
-        style={{ overflow: "auto", padding: "6px 10px", fontSize: 12, lineHeight: 1.5, background: "var(--bg)" }}
+        style={{ overflow: "auto", padding: "6px 10px", fontSize: "var(--fs-md)", lineHeight: 1.5, background: "var(--bg)" }}
         onScroll={(e) => {
           const el = e.currentTarget;
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;

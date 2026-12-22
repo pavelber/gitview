@@ -60,7 +60,7 @@ export function refMenu(b: Branch): MenuItem[] {
         text: remotes.length > 1 ? `Push Tag '${b.name}' to ${r.name}` : `Push Tag '${b.name}'`,
         action: async () => {
           await runTask(`Pushing tag ${b.name}`, async () => {
-            await repo().run(["push", r.name, `refs/tags/${b.name}`]);
+            await repo().pushTag(r.name, b.name);
           });
         },
       });

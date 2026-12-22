@@ -1,7 +1,11 @@
 // JetBrains "Push Commits" dialog: branches on the left, outgoing commits and their files on the right.
 import { useEffect, useMemo, useState } from "react";
+import { DialogFooter } from "../ui/DialogFooter";
+import { option } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
 import { showDialog, showMenu } from "../ui/overlays";
 import { getState, repo } from "../store";
+import { splitRemoteRef } from "../git/refs";
 import type { Commit, FileChange } from "../git/types";
 import { Tree } from "../ui/Tree";
 import { buildChangesNodes } from "../ui/ChangesTree";
@@ -33,12 +37,10 @@ interface Row {
   checked: boolean; // only checked branches are pushed
 }
 
+/** "remote/branch"; a name without a remote goes to the first one. */
 function splitTarget(text: string, remotes: string[]): { remote: string; target: string } {
-  const t = text.trim();
-  const rem = remotes.filter((r) => t.startsWith(r + "/")).sort((a, b) => b.length - a.length)[0];
-  if (rem) return { remote: rem, target: t.slice(rem.length + 1) };
-  const i = t.indexOf("/");
-  return i < 0 ? { remote: remotes[0] ?? "origin", target: t } : { remote: t.slice(0, i), target: t.slice(i + 1) };
+  const { remote, branch } = splitRemoteRef(text.trim(), remotes);
+  return { remote: remote || (remotes[0] ?? "origin"), target: branch };
 }
 
 export function showPushDialog(opts: { upTo?: string; branch?: string }): Promise<PushPlan | undefined> {
@@ -125,6 +127,8 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
     };
   }, [commitSel]);
 
+  const nav = useSimpleListNav((curCommits ?? []).map((c) => c.hash), commitSel ? [commitSel] : [], ([h]) => setCommitSel(h), true);
+
   const isNewRemote = (p: { remote: string; target: string }) => !st.branches.some((b) => b.type === "remote" && b.name === `${p.remote}/${p.target}`);
   const entries: PushEntry[] = parsed
     .filter((p) => p.checked && p.target && (commits[p.branch]?.length ?? 0) > 0)
@@ -163,6 +167,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
                   <span className="dim">→</span>
                   <input
                     className="input"
+                    aria-label={`Remote branch for ${r.branch}`}
                     style={{ height: 22, flex: 1, minWidth: 0 }}
                     value={r.text}
                     onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
@@ -184,9 +189,9 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
           <div className="dim" style={{ padding: "4px 10px" }}>
             {cur ? `${curCommits?.length ?? "…"} commit${curCommits?.length === 1 ? "" : "s"} to push: ${cur.branch} → ${cur.remote}:${cur.target}` : ""}
           </div>
-          <div className="list" style={{ flex: 1, borderTop: "1px solid var(--border-2)" }}>
-            {(curCommits ?? []).map((c) => (
-              <div key={c.hash} className={"trow" + (commitSel === c.hash ? " sel" : "")} style={{ height: 24, paddingLeft: 10, gap: 8 }} onMouseDown={() => setCommitSel(c.hash)}>
+          <div className="list" style={{ flex: 1, borderTop: "1px solid var(--border-2)" }} tabIndex={0} role="listbox" aria-label="Commits to push" onKeyDown={nav.key}>
+            {(curCommits ?? []).map((c, i) => (
+              <div key={c.hash} className={"trow" + (commitSel === c.hash ? " sel" : "")} style={{ height: 24, paddingLeft: 10, gap: 8 }} {...option(commitSel === c.hash)} onMouseDown={(e) => nav.mouseDown(e, i)}>
                 <span className="mono dim">{shortHash(c.hash)}</span>
                 <span className="label" style={{ flex: 1 }}>
                   {c.subject}
@@ -204,12 +209,14 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
           </div>
         </div>
       </div>
-      <div className="dfooter">
-        <div className="left">
+      <DialogFooter
+        onCancel={() => close(undefined)}
+        left={
           <Check checked={tags} onChange={setTags}>
             Push tags
           </Check>
-        </div>
+        }
+      >
         <span className="btn-group">
           <button className="btn primary" disabled={!canPush} onClick={() => submit(false)}>
             Push
@@ -218,6 +225,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
             className="btn primary drop"
             disabled={!canPush}
             title="More push options"
+            aria-haspopup="menu"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               showMenu(r.left, r.top - 64, [
@@ -229,10 +237,7 @@ function Body({ opts, close }: { opts: { upTo?: string; branch?: string }; close
             ▾
           </button>
         </span>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      </DialogFooter>
     </>
   );
 }

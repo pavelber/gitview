@@ -1,5 +1,6 @@
 // Shared pieces of the explanation views: detail switch, prose with `code`, sparkle mark, chapter kinds.
 import { isKey, withKeys } from "../../system/keys";
+import { clickable } from "../../ui/a11y";
 import React, { useSyncExternalStore } from "react";
 import { getDetail, setDetail, subscribeDetail } from "./state";
 import { DETAIL_NAMES, type Detail } from "./types";
@@ -10,9 +11,9 @@ export const useDetail = () => useSyncExternalStore(subscribeDetail, getDetail);
 export function DetailSwitch({ compact }: { compact?: boolean }) {
   const d = useDetail();
   return (
-    <span className={"ai-detail" + (compact ? " compact" : "")} title={withKeys("Explanation detail (Alt+[ / Alt+])")}>
+    <span role="radiogroup" className={"ai-detail" + (compact ? " compact" : "")} title={withKeys("Explanation detail (Alt+[ / Alt+])")}>
       {DETAIL_NAMES.map((n, i) => (
-        <span key={n} className={"seg" + (i === d ? " on" : "")} title={compact ? n : undefined} onMouseDown={(e) => (e.stopPropagation(), setDetail(i as Detail))}>
+        <span key={n} className={"seg" + (i === d ? " on" : "")} title={compact ? n : undefined} {...clickable((e) => (e.stopPropagation(), setDetail(i as Detail)), "radio")} aria-checked={i === d} aria-label={n} onMouseDown={(e) => (e.stopPropagation(), setDetail(i as Detail))}>
           {compact ? ["●", "●●", "●●●"][i] : n}
         </span>
       ))}
@@ -38,7 +39,7 @@ export function installDetailShortcuts() {
 export function Sparkle({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" style={{ flex: "none" }}>
-      <path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4z" fill="#b48ae0" />
+      <path d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4z" fill="var(--ai)" />
       <path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="#8fb2f7" />
     </svg>
   );

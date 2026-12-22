@@ -1,6 +1,7 @@
 // Rendering of annotation threads and GitHub-rendered Markdown, shared by the PR overview
 // and the diff viewer (where threads sit between code lines).
 import React from "react";
+import { clickable } from "../ui/a11y";
 import { backend } from "../backend";
 import type { Annotation, AnnotationMessage } from "./annotations";
 import { ExplainBlock } from "./ai/ExplainBlock";
@@ -45,7 +46,7 @@ export function MessageView({ m }: { m: AnnotationMessage }) {
         <b>{m.author.login}</b>
         <span className="dim" title={new Date(m.createdAt).toLocaleString()}>{relTime(m.createdAt)}</span>
         {m.url && (
-          <a className="dim link-ext" href={m.url} onClick={(e) => (e.preventDefault(), backend.openUrl(m.url!))}>
+          <a className="dim link-ext" aria-label="Open on GitHub" href={m.url} onClick={(e) => (e.preventDefault(), backend.openUrl(m.url!))}>
             ↗
           </a>
         )}
@@ -63,7 +64,7 @@ export function ThreadView({ a, showPath, onOpen }: { a: Annotation; showPath?: 
         <div className="thread-head">
           {SOURCE_LABEL[a.source] && <span className={"badge src-" + a.source}>{SOURCE_LABEL[a.source]}</span>}
           {showPath && (
-            <span className={onOpen ? "link" : ""} onClick={onOpen}>
+            <span className={onOpen ? "link" : ""} {...(onOpen && clickable(onOpen))}>
               {a.path}:{a.startLine && a.startLine !== a.line ? `${a.startLine}-` : ""}
               {a.line}
             </span>

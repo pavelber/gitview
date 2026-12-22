@@ -1,6 +1,7 @@
 // Overlay host: context menus, popups, modal dialogs and notification balloons.
 import { isMod, keyLabel } from "../system/keys";
-import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { DialogFooter } from "./DialogFooter";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./Icon";
 
 // ------------------------------------------------------------------ overlay store
@@ -107,14 +108,23 @@ function MenuRoot({ x, y, items, onClose, minWidth }: { x: number; y: number; it
       window.removeEventListener("blur", onBlur);
     };
   }, [onClose]);
+  // back to the list or button the menu was opened from, unless the focus has moved on
+  const opener = useRef(document.activeElement as HTMLElement | null);
+  useEffect(
+    () => () => {
+      if (!document.activeElement || document.activeElement === document.body) opener.current?.focus?.();
+    },
+    [],
+  );
   return <MenuPanel x={x} y={y} items={items} onClose={onClose} level={0} minWidth={minWidth} />;
 }
 
-function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: number; y: number; items: MenuItem[]; onClose: () => void; level: number; minWidth?: number; parentWidth?: number }) {
+function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth, keyboard, onBack }: { x: number; y: number; items: MenuItem[]; onClose: () => void; level: number; minWidth?: number; parentWidth?: number; keyboard?: boolean; onBack?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const id = useId();
   const [pos, setPos] = useState({ x, y });
-  const [hl, setHl] = useState(-1);
-  const [sub, setSub] = useState<{ idx: number; x: number; y: number; w: number } | null>(null);
+  const [hl, setHl] = useState(() => (keyboard ? items.findIndex((i) => isReal(i) && !i.disabled) : -1));
+  const [sub, setSub] = useState<{ idx: number; x: number; y: number; w: number; keyboard: boolean } | null>(null);
   const subTimer = useRef<number>(0);
 
   useLayoutEffect(() => {
@@ -125,19 +135,19 @@ function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: 
     if (nx + r.width > window.innerWidth - 4) nx = level > 0 && parentWidth ? x - r.width - parentWidth + 4 : window.innerWidth - r.width - 4;
     if (ny + r.height > window.innerHeight - 4) ny = Math.max(4, window.innerHeight - r.height - 4);
     setPos({ x: Math.max(4, nx), y: ny });
-    if (level === 0) el.focus();
-  }, [x, y, level, parentWidth]);
+    if (level === 0 || keyboard) el.focus();
+  }, [x, y, level, parentWidth, keyboard]);
 
-  const openSub = (idx: number, el: HTMLElement) => {
+  const openSub = (idx: number, el: HTMLElement, keyboard = false) => {
     const r = el.getBoundingClientRect();
-    setSub({ idx, x: r.right + 2, y: r.top - 6, w: r.width });
+    setSub({ idx, x: r.right + 2, y: r.top - 6, w: r.width, keyboard });
   };
 
-  const activate = (i: number, el?: HTMLElement | null) => {
+  const activate = (i: number, el?: HTMLElement | null, keyboard = false) => {
     const it = items[i];
     if (!isReal(it) || it.disabled) return;
     if (it.children) {
-      if (el) openSub(i, el);
+      if (el) openSub(i, el, keyboard);
       return;
     }
     onClose();
@@ -159,8 +169,10 @@ function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: 
     if (e.key === "ArrowDown") move(1);
     else if (e.key === "ArrowUp") move(-1);
     else if (e.key === "Escape") onClose();
-    else if (e.key === "Enter" || e.key === "ArrowRight") {
-      if (hl >= 0) activate(hl, ref.current?.querySelector<HTMLElement>(`[data-idx="${hl}"]`));
+    else if (e.key === "ArrowLeft" && onBack) onBack();
+    else if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight") {
+      const it = items[hl];
+      if (it && isReal(it) && (e.key !== "ArrowRight" || it.children)) activate(hl, ref.current?.querySelector<HTMLElement>(`[data-idx="${hl}"]`), true);
     } else return;
     e.preventDefault();
   };
@@ -170,18 +182,26 @@ function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: 
       <div
         ref={ref}
         className="menu"
+        role="menu"
+        aria-activedescendant={hl >= 0 ? id + hl : undefined}
         tabIndex={-1}
         style={{ left: pos.x, top: pos.y, minWidth }}
         onKeyDown={onKey}
         onContextMenu={(e) => e.preventDefault()}
       >
         {items.map((it, i) => {
-          if (it === "-") return <div key={i} className="msep" />;
+          if (it === "-") return <div key={i} className="msep" role="separator" />;
           if (!isReal(it)) return <div key={i} className="mheader">{it.header}</div>;
           return (
             <div
               key={i}
               data-idx={i}
+              id={id + i}
+              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={it.checked}
+              aria-disabled={it.disabled}
+              aria-haspopup={it.children ? "menu" : undefined}
+              aria-expanded={it.children ? sub?.idx === i : undefined}
               className={"mi" + (hl === i ? " hl" : "") + (it.disabled ? " disabled" : "")}
               onMouseEnter={(e) => {
                 setHl(i);
@@ -202,12 +222,18 @@ function MenuPanel({ x, y, items, onClose, level, minWidth, parentWidth }: { x: 
       </div>
       {sub && isReal(items[sub.idx]) && (items[sub.idx] as RealItem).children && (
         <MenuPanel
+          key={sub.idx}
           x={sub.x}
           y={sub.y}
           parentWidth={sub.w}
           items={normalize((items[sub.idx] as RealItem).children!)}
           onClose={onClose}
           level={level + 1}
+          keyboard={sub.keyboard}
+          onBack={() => {
+            setSub(null);
+            ref.current?.focus();
+          }}
         />
       )}
     </>
@@ -282,11 +308,12 @@ export function showDialog<T>(
 
 function DialogFrame({ title, onClose, children, width, height }: { title: string; onClose: () => void; children: React.ReactNode; width?: number | string; height?: number | string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const [off, setOff] = useState({ x: 0, y: 0 });
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     const el = ref.current!;
-    const first = el.querySelector<HTMLElement>("[autofocus], input:not([type=checkbox]):not([type=radio]), textarea, select, .btn.primary");
+    const first = [...el.querySelectorAll<HTMLElement>("[autofocus], input:not([type=checkbox]):not([type=radio]), textarea, select, .btn.primary")].find((x) => !x.matches(":disabled"));
     (first || el).focus();
     return () => prev?.focus?.();
   }, []);
@@ -302,6 +329,14 @@ function DialogFrame({ title, onClose, children, width, height }: { title: strin
       }
     } else if (e.key === "Enter" && isMod(e)) {
       ref.current?.querySelector<HTMLButtonElement>(".dfooter .btn.primary:not(:disabled)")?.click();
+    } else if (e.key === "Tab") {
+      // the window behind a modal dialog must not be reachable
+      const all = [...ref.current!.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex="0"]')].filter((x) => !x.matches(":disabled, [tabindex='-1']") && x.offsetParent);
+      const [from, to] = e.shiftKey ? [all[0], all[all.length - 1]] : [all[all.length - 1], all[0]];
+      if (to && (e.target === from || e.target === ref.current)) {
+        e.preventDefault();
+        to.focus();
+      }
     }
     e.stopPropagation();
   };
@@ -318,8 +353,8 @@ function DialogFrame({ title, onClose, children, width, height }: { title: strin
   };
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.stopPropagation()}>
-      <div ref={ref} className="dialog" tabIndex={-1} style={{ width, height, transform: `translate(${off.x}px, ${off.y}px)` }} onKeyDown={onKey}>
-        <div className="dtitle" onMouseDown={startDrag}>
+      <div ref={ref} className="dialog" role="dialog" aria-modal aria-labelledby={titleId} tabIndex={-1} style={{ width, height, transform: `translate(${off.x}px, ${off.y}px)` }} onKeyDown={onKey}>
+        <div className="dtitle" id={titleId} onMouseDown={startDrag}>
           {title}
         </div>
         {children}
@@ -341,17 +376,17 @@ export function messageDialog(
       <>
         <div className="dbody">
           <div className="row" style={{ gap: 12, alignItems: "flex-start" }}>
-            {opts.icon && <span style={{ fontSize: 22, lineHeight: 1 }}>{{ warning: "⚠️", error: "⛔", question: "❓", info: "ℹ️" }[opts.icon]}</span>}
+            {opts.icon && <Icon name={`general/${{ warning: "warning", error: "error", question: "question", info: "information" }[opts.icon]}Dialog`} size={32} />}
             <div className="msg">{message}</div>
           </div>
         </div>
-        <div className="dfooter">
+        <DialogFooter>
           {buttons.map((b) => (
             <button key={b.key} className={"btn" + (b.primary ? " primary" : "")} onClick={() => close(b.key)}>
               {b.text}
             </button>
           ))}
-        </div>
+        </DialogFooter>
       </>
     ),
     { width: opts.width },
@@ -393,14 +428,7 @@ function InputDialogBody({ label, initial, opts, close }: { label: string; initi
         {err && <div style={{ color: "var(--error)" }}>{err}</div>}
         {opts.extra}
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={err !== null} onClick={() => close(v)}>
-          {opts.okText || "OK"}
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter ok={opts.okText || "OK"} disabled={err !== null} onOk={() => close(v)} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -443,11 +471,11 @@ function Balloons() {
     () => balloons,
   );
   return (
-    <div className="balloons">
+    <div className="balloons" role="region" aria-label="Notifications" aria-live="polite">
       {list.map((b) => (
-        <div key={b.id} className="balloon">
-          <span className="bicon" style={{ color: { info: "var(--link)", success: "var(--success)", warning: "var(--warning)", error: "var(--error)" }[b.type] }}>
-            {{ info: "ℹ", success: "✔", warning: "⚠", error: "⛔" }[b.type]}
+        <div key={b.id} className="balloon" role={b.type === "error" ? "alert" : undefined}>
+          <span className="bicon">
+            <Icon name={b.type} />
           </span>
           <div className="grow">
             <div className="btitle">{b.title}</div>
@@ -455,22 +483,23 @@ function Balloons() {
             {b.actions && (
               <div className="bactions">
                 {b.actions.map((a, i) => (
-                  <a
+                  <button
                     key={i}
+                    className="link"
                     onClick={() => {
                       dismiss(b.id);
                       a.run();
                     }}
                   >
                     {a.text}
-                  </a>
+                  </button>
                 ))}
               </div>
             )}
           </div>
-          <span className="bclose" onClick={() => dismiss(b.id)}>
-            ✕
-          </span>
+          <button className="tbtn bclose" aria-label="Close notification" onClick={() => dismiss(b.id)}>
+            <Icon name="close" />
+          </button>
         </div>
       ))}
     </div>

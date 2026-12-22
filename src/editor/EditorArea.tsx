@@ -1,5 +1,6 @@
 // Editor tabs area (center of the window).
 import { keyLabel } from "../system/keys";
+import { tab as tabProps } from "../ui/a11y";
 import { useWb, activateTab, requestCloseTab, closeOtherTabs, closeAllTabs, type EditorTab } from "../workbench";
 import { FileEditor } from "./FileEditor";
 import { DiffViewer } from "./DiffViewer";
@@ -17,12 +18,13 @@ export function EditorArea() {
   return (
     <div className="editor-area">
       {tabs.length > 0 && (
-        <div className="etabs">
+        <div className="etabs" role="tablist" aria-label="Editor tabs">
           {tabs.map((t) => (
             <div
               key={t.id}
               className={"etab" + (t.id === active ? " active" : "")}
               title={tabTooltip(t)}
+              {...tabProps(t.id === active, () => activateTab(t.id))}
               onMouseDown={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
@@ -43,6 +45,8 @@ export function EditorArea() {
               {t.kind === "file" && !t.readOnlyRev && dirty[t.path] && <span className="modified-dot" title="Modified" />}
               <span
                 className="close"
+                role="button"
+                aria-label={`Close ${t.title}`}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();

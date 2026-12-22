@@ -1,10 +1,14 @@
 // Virtualized commit table with graph, ref labels and optional columns.
-import { isMod, isContextClick } from "../system/keys";
-import React, { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { isMod } from "../system/keys";
+import React, { memo, useImperativeHandle, useLayoutEffect } from "react";
 import type { Commit, Ref } from "../git/types";
+import { splitRemoteRef } from "../git/refs";
+import { remoteNames } from "../store";
 import { graphColor, type GraphRow } from "../git/graph";
 import { formatLogDate, shortHash } from "../util/format";
 import { Icon } from "../ui/Icon";
+import { option } from "../ui/a11y";
+import { useListNav, useVirtualRows } from "../ui/listNav";
 import { showContextMenu } from "../ui/overlays";
 import { LANE_W, ROW_H, isMerge, type LogSettings } from "./common";
 import { branchForRef, refMenu } from "./refMenu";
@@ -42,121 +46,32 @@ const COL_HASH = 72;
 
 export function CommitTable(p: Props) {
   const { commits, graph, settings } = p;
-  const scroller = useRef<HTMLDivElement>(null);
-  const [range, setRange] = useState({ first: 0, last: 60 });
-  const [sbw, setSbw] = useState(0);
-  const anchor = useRef<string | null>(null);
-
-  const measure = useCallback(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const first = Math.max(0, Math.floor(el.scrollTop / ROW_H) - 4);
-    const last = Math.min(commits.length, Math.ceil((el.scrollTop + el.clientHeight) / ROW_H) + 4);
-    setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
-    setSbw(el.offsetWidth - el.clientWidth);
-    if (last > commits.length - 150) p.loadMore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commits.length, p.loadMore]);
-
+  const v = useVirtualRows(commits.length, ROW_H, 4);
+  const { reveal, ref: scroller } = v;
+  useImperativeHandle(p.apiRef, () => ({ scrollToIndex: reveal, focus: () => scroller.current?.focus() }), [reveal, scroller]);
+  const nearEnd = v.last > commits.length - 150;
   useLayoutEffect(() => {
-    measure();
-  }, [measure]);
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [measure]);
-
-  const scrollToIndex = useCallback((i: number, center = false) => {
-    const el = scroller.current;
-    if (!el) return;
-    const top = i * ROW_H;
-    if (center) el.scrollTop = Math.max(0, top - el.clientHeight / 2 + ROW_H / 2);
-    else if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
-  }, []);
-  useImperativeHandle(p.apiRef, () => ({ scrollToIndex, focus: () => scroller.current?.focus() }), [scrollToIndex]);
+    if (nearEnd) p.loadMore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nearEnd, v.last, commits.length, p.loadMore]);
 
   const selSet = new Set(p.selection);
-
-  const selectRange = (a: number, b: number) => {
-    const [s, t] = a < b ? [a, b] : [b, a];
-    return commits.slice(s, t + 1).map((c) => c.hash);
-  };
-
-  const onRowDown = (e: React.MouseEvent, idx: number) => {
-    const h = commits[idx].hash;
-    if (e.button === 2 || isContextClick(e)) {
-      if (!selSet.has(h)) {
-        p.onSelect([h], h);
-        anchor.current = h;
-      }
-      return;
-    }
-    if (e.button !== 0) return;
-    if (isMod(e)) {
-      p.onSelect(selSet.has(h) ? p.selection.filter((x) => x !== h) : [...p.selection, h], h);
-      anchor.current = h;
-    } else if (e.shiftKey && anchor.current && p.hashIndex.has(anchor.current)) {
-      p.onSelect(selectRange(p.hashIndex.get(anchor.current)!, idx), h);
-    } else {
-      p.onSelect([h], h);
-      anchor.current = h;
-    }
-  };
+  const nav = useListNav({
+    count: commits.length,
+    id: (i) => commits[i].hash,
+    indexOf: (h) => p.hashIndex.get(h) ?? -1,
+    selected: p.selection,
+    onSelect: p.onSelect,
+    cursor: () => p.cursorRef.current,
+    reveal,
+    page: v.page,
+  });
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.altKey) return;
-    const cur = p.cursorRef.current != null ? (p.hashIndex.get(p.cursorRef.current) ?? -1) : -1;
-    const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 300) / ROW_H) - 1);
-    const go = (i: number) => {
-      i = Math.max(0, Math.min(commits.length - 1, i));
-      if (!commits[i]) return;
-      const h = commits[i].hash;
-      if (e.shiftKey && anchor.current && p.hashIndex.has(anchor.current)) p.onSelect(selectRange(p.hashIndex.get(anchor.current)!, i), h);
-      else {
-        p.onSelect([h], h);
-        anchor.current = h;
-      }
-      scrollToIndex(i);
-    };
-    switch (e.key) {
-      case "ArrowDown":
-        go(cur + 1);
-        break;
-      case "ArrowUp":
-        go(cur < 0 ? 0 : cur - 1);
-        break;
-      case "PageDown":
-        go(cur + page);
-        break;
-      case "PageUp":
-        go(cur - page);
-        break;
-      case "Home":
-        go(0);
-        break;
-      case "End":
-        go(commits.length - 1);
-        break;
-      case "ArrowLeft":
-        if (isMod(e) || e.shiftKey) return;
-        p.onGoChild();
-        break;
-      case "ArrowRight":
-        if (isMod(e) || e.shiftKey) return;
-        p.onGoParent();
-        break;
-      case "a":
-      case "A":
-        if (!isMod(e)) return;
-        p.onSelect(commits.map((c) => c.hash), commits[0]?.hash ?? "");
-        break;
-      default:
-        return;
-    }
+    if (nav.key(e) || e.altKey || e.shiftKey || isMod(e)) return;
+    if (e.key === "ArrowLeft") p.onGoChild();
+    else if (e.key === "ArrowRight") p.onGoParent();
+    else return;
     e.preventDefault();
   };
 
@@ -169,19 +84,19 @@ export function CommitTable(p: Props) {
 
   return (
     <div className="log-table">
-      <div className="log-thead" style={{ paddingRight: sbw }}>
+      <div className="log-thead" style={{ paddingRight: v.scrollbar }} aria-hidden>
         <div className="log-cell grow">Subject</div>
         {settings.colAuthor && <div className="log-cell author" style={{ width: COL_AUTHOR }}>Author</div>}
         {settings.colDate && <div className="log-cell" style={{ width: COL_DATE }}>Date</div>}
         {settings.colHash && <div className="log-cell" style={{ width: COL_HASH }}>Hash</div>}
       </div>
-      <div ref={scroller} className="log-scroll" tabIndex={0} onKeyDown={onKey} onScroll={measure}>
+      <div ref={scroller} className="log-scroll" tabIndex={0} role="listbox" aria-label="Commits" aria-multiselectable onKeyDown={onKey} onScroll={v.onScroll}>
         {commits.length === 0 && (
           <div className="empty-text">{p.error ? p.error : p.loading ? "Loading commits..." : p.flat ? "No commits match the filters" : "No commits"}</div>
         )}
-        <div style={{ height: commits.length * ROW_H + (p.hasMore ? ROW_H : 0), position: "relative" }}>
-          {commits.slice(range.first, range.last).map((c, i) => {
-            const idx = range.first + i;
+        <div role="presentation" style={{ height: commits.length * ROW_H + (p.hasMore ? ROW_H : 0), position: "relative" }}>
+          {commits.slice(v.first, v.last).map((c, i) => {
+            const idx = v.first + i;
             const dim = (settings.hlCurrent && p.headSet != null && !p.headSet.has(c.hash)) || (settings.hlMerge && isMerge(c));
             return (
               <Row
@@ -196,7 +111,7 @@ export function CommitTable(p: Props) {
                 bold={settings.hlMy && isMine(c)}
                 settings={settings}
                 ts={tsOf(c)}
-                onDown={onRowDown}
+                onDown={nav.mouseDown}
                 onContext={p.onContext}
                 selection={p.selection}
               />
@@ -233,6 +148,8 @@ const Row = memo(function Row({ c, top, idx, selected, graphRow, gw, dim, bold, 
   const refs = <RefLabels refs={c.refs} compact={settings.compactRefs} showTags={settings.showTagNames} />;
   return (
     <div
+      {...option(selected)}
+      aria-posinset={idx + 1}
       className={"log-row" + (selected ? " sel" : "") + (dim ? " dim" : "") + (bold ? " bold" : "")}
       style={{ top }}
       onMouseDown={(e) => onDown(e, idx)}
@@ -298,7 +215,7 @@ function RefLabels({ refs, compact, showTags }: { refs: Ref[]; compact: boolean;
     const out: Label[] = [];
     for (const l of labels) {
       if (l.ref?.type === "remote") {
-        const base = l.ref.name.slice(l.ref.name.indexOf("/") + 1);
+        const base = splitRemoteRef(l.ref.name, remoteNames()).branch;
         const m = out.find((o) => (o.ref?.type === "local" || o.ref?.type === "head") && o.ref.name === base);
         if (m) {
           m.text = `${l.ref.name} & ${m.text}`;

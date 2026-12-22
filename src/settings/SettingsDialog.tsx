@@ -1,19 +1,21 @@
 // Settings (Ctrl+Alt+S), JetBrains-style: a tree of pages on the left. Only real pages:
 // Version Control › Git (which git is used), Version Control › GitHub (sign-in), Tools › AI Explanations.
 import { GIT_SIGN_IN } from "../github/auth";
+import { DialogFooter } from "../ui/DialogFooter";
+import { tab } from "../ui/a11y";
 import { IS_WIN, IS_MAC } from "../system/programs";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { showDialog } from "../ui/overlays";
 import { gitStatus, checkGit, type GitCheck } from "../system/git";
-import { authVersion, currentAuth, logout, onAuthChange, ensureAuth } from "../github/auth";
-import { gitLogin, tokenDialog } from "../pr/common";
+import { authVersion, currentAuth, onAuthChange, ensureAuth } from "../github/auth";
+import { gitLogin, logOut, tokenDialog } from "../pr/common";
 import { makeGhRepo } from "../github/api";
 import { aiSettings, saveAiSettings, LANGUAGES, type AiSettings, type AgentId } from "../pr/ai/settings";
 import { agentStatus, AUTO_ORDER, type AgentStatus, type ConcreteAgent } from "../pr/ai/agents";
 import { refreshInline } from "../pr/ai/store";
 import { setDetail } from "../pr/ai/state";
 import { DETAIL_NAMES, type Detail } from "../pr/ai/types";
-import { Steps } from "../pr/ai/ExplainStatus";
+import { Steps } from "../pr/ai/Steps";
 
 export type SettingsPage = "git" | "github" | "ai";
 
@@ -43,9 +45,9 @@ function Body({ close, initial }: { close: () => void; initial: SettingsPage }) 
   return (
     <>
       <div className="dbody set-body">
-        <div className="set-tree">
+        <div className="set-tree" role="tablist" aria-label="Settings pages" aria-orientation="vertical">
           {PAGES.map((p) => (
-            <div key={p.name} className={"set-node" + (p.id === page ? " sel" : "") + (p.id ? "" : " group")} style={{ paddingLeft: 8 + p.level * 16 }} onClick={() => p.id && setPage(p.id)}>
+            <div key={p.name} className={"set-node" + (p.id === page ? " sel" : "") + (p.id ? "" : " group")} style={{ paddingLeft: 8 + p.level * 16 }} {...(p.id && tab(p.id === page, () => setPage(p.id!)))} onClick={() => p.id && setPage(p.id)}>
               {p.id ? "" : "▾ "}
               {p.name}
             </div>
@@ -60,23 +62,17 @@ function Body({ close, initial }: { close: () => void; initial: SettingsPage }) 
           {page === "ai" && <AiPage s={ai} set={(p) => setAi({ ...ai, ...p })} />}
         </div>
       </div>
-      <div className="dfooter">
-        <button
-          className="btn primary"
-          onClick={() => {
-            apply();
-            close();
-          }}
-        >
-          OK
-        </button>
-        <button className="btn" onClick={() => close()}>
-          Cancel
-        </button>
+      <DialogFooter
+        onOk={() => {
+          apply();
+          close();
+        }}
+        onCancel={() => close()}
+      >
         <button className="btn" onClick={apply}>
           Apply
         </button>
-      </div>
+      </DialogFooter>
     </>
   );
 }
@@ -144,7 +140,7 @@ function GitHubPage() {
           <button className="btn" onClick={() => tokenDialog(gh)}>
             Log In with Token…
           </button>
-          <button className="btn" disabled={!a} onClick={() => logout(gh.host)}>
+          <button className="btn" disabled={!a} onClick={() => void logOut(gh)}>
             Log Out
           </button>
         </div>

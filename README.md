@@ -98,21 +98,33 @@ git tag v0.1.1
 git push origin v0.1.1
 ```
 
-UI-only development in a browser (uses a dev bridge in `vite.config.ts` instead of Rust):
+UI-only development in a browser (uses a dev bridge, `dev/bridge.ts`, instead of Rust):
 
 ```powershell
 npm run dev
 ```
 
-Tests of the git layer (they need `git`; everything happens in temporary repositories):
+The production build in a browser, with the same bridge and the content security policy of the app (run `npm run build` first):
+
+```powershell
+npm run preview
+```
+
+Tests of the git layer, the bridge and the source rules (they need `git`; everything happens in temporary repositories), and of the Rust side:
 
 ```powershell
 npm test
 ```
 
+```powershell
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+```
+
+`.github/workflows/ci.yml` runs all of them on Windows and macOS for every push to `main` and every pull request.
+
 ## Data on disk
 
-`ai-cache` in GitViewer's data folder keeps finished explanations (per PR head commit and language); delete it any time. While an agent runs, its prompt sits in `ai-runs/<job>` there and is removed when the run ends. The data folder is `%LOCALAPPDATA%\GitViewer` on Windows and `~/Library/Application Support/GitViewer` on macOS. A token typed into *Log In with Token…* is kept in the app's local storage; a token from git's credential manager is never written by GitViewer.
+`ai-cache` in GitViewer's data folder keeps finished explanations (per PR head commit and language); delete it any time. While an agent runs, its prompt sits in `ai-runs/<job>` there and is removed when the run ends. The data folder is `%LOCALAPPDATA%\GitViewer` on Windows and `~/Library/Application Support/GitViewer` on macOS. A token typed into *Log In with Token…* is kept in Windows Credential Manager or the macOS Keychain; a token from git's credential manager is never written by GitViewer.
 
 ## Icons
 

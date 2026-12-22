@@ -1,5 +1,6 @@
 // JetBrains "Rollback Changes" dialog: tree of changed files with checkboxes.
 import { useMemo, useState } from "react";
+import { DialogFooter } from "../ui/DialogFooter";
 import { showDialog } from "../ui/overlays";
 import { Tree } from "../ui/Tree";
 import { buildChangesNodes, collectItems } from "../ui/ChangesTree";
@@ -35,14 +36,7 @@ function Body({ files, pre, close }: { files: StatusFile[]; pre: Set<string>; cl
           {chosen.length} of {files.length} file{files.length === 1 ? "" : "s"} selected
         </div>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={chosen.length === 0} onClick={() => close({ files: chosen, deleteAdded })}>
-          Rollback
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter ok="Rollback" disabled={chosen.length === 0} onOk={() => close({ files: chosen, deleteAdded })} onCancel={() => close(undefined)} />
     </>
   );
 }

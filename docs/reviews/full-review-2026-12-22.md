@@ -1,7 +1,10 @@
 # Full review, 2026-12-22
 
 Scope: the whole code base (82 TS files, 16.2k lines; 0.6k lines of Rust) including the uncommitted macOS work.
-**Status (same day):** A1-A9, B1-B7, C2, E, F1 and F2 are fixed. Open: C1, C3-C6, D, F3-F7.
+**Status (same day):** everything (A-F) is fixed. Not checked on a real Mac: B6, B7, the Keychain, ending a process tree.
+Found and fixed while checking C-F: in the merge tool, Ignore on one side threw away what was taken from the other;
+the Conflicts and Unstash dialogs could not be closed with Escape; overlapping buttons in the Stash tab; unreadable dark
+labels in the pull request list; no word about uncommitted changes that git sets aside during a merge with conflicts.
 Found and fixed on the way: an endless render loop in the Commit tab with no changes, no padding in the merge
 tool's button bar, a false "added" marker on the empty last line in the editor. A5, A6 and A9 were then
 checked in the running app; B5-B7 are still checked by code only (B6 and B7 need a Mac).

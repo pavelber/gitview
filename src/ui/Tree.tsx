@@ -1,7 +1,7 @@
 // Generic virtualized tree with multi-selection, keyboard navigation and optional checkboxes.
-import { isMod, isContextClick } from "../system/keys";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { Icon } from "./Icon";
+import { useListNav, useVirtualRows } from "./listNav";
 
 export interface TreeNode<T = unknown> {
   id: string;
@@ -40,6 +40,8 @@ export interface TreeProps<T> {
   style?: React.CSSProperties;
   indent?: number;
   autoFocus?: boolean;
+  /** what the tree shows, for screen readers */
+  label?: string;
   /** stable key for persisting collapsed state across re-renders with new node objects */
   stateKey?: string;
 }
@@ -62,9 +64,7 @@ export function Tree<T>(props: TreeProps<T>) {
 
   const [innerSel, setInnerSel] = useState<string[]>([]);
   const selection = props.selection ?? innerSel;
-  const anchor = useRef<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const [scroll, setScroll] = useState({ top: 0, height: 400 });
+  const treeId = useId();
 
   const flat = useMemo(() => {
     const out: Flat<T>[] = [];
@@ -97,22 +97,20 @@ export function Tree<T>(props: TreeProps<T>) {
     props.onSelectionChange?.(ids, selNodes(ids));
   };
 
+  const v = useVirtualRows(flat.length, rowHeight, 10);
+  const { ref } = v;
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setScroll((s) => ({ ...s, height: el.clientHeight })));
-    ro.observe(el);
-    if (props.autoFocus) el.focus();
-    return () => ro.disconnect();
-  }, [props.autoFocus]);
-
-  const ensureVisible = (idx: number) => {
-    const el = ref.current;
-    if (!el) return;
-    const top = idx * rowHeight;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + rowHeight - el.clientHeight;
-  };
+    if (props.autoFocus) ref.current?.focus();
+  }, [props.autoFocus, ref]);
+  const nav = useListNav({
+    count: flat.length,
+    id: (i) => flat[i].node.id,
+    indexOf: (id) => flat.findIndex((f) => f.node.id === id),
+    selected: selection,
+    onSelect: setSel,
+    reveal: v.reveal,
+    page: v.page,
+  });
 
   const toggle = (id: string) => {
     const node = byId.get(id);
@@ -126,71 +124,24 @@ export function Tree<T>(props: TreeProps<T>) {
     if (expanding && node) props.onExpand?.(node);
   };
 
-  const onRowClick = (e: React.MouseEvent, idx: number) => {
-    if (isContextClick(e)) return;
-    const id = flat[idx].node.id;
-    if (isMod(e)) {
-      setSel(selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id]);
-      anchor.current = id;
-    } else if (e.shiftKey && anchor.current) {
-      const a = flat.findIndex((f) => f.node.id === anchor.current);
-      const [s, t] = a < idx ? [a, idx] : [idx, a];
-      setSel(flat.slice(s, t + 1).map((f) => f.node.id));
-    } else {
-      setSel([id]);
-      anchor.current = id;
-    }
-  };
-
   const onKey = (e: React.KeyboardEvent) => {
     props.onKeyDown?.(e, selNodes(selection));
     if (e.defaultPrevented) return;
-    const cur = flat.findIndex((f) => f.node.id === selection[selection.length - 1]);
-    const go = (i: number) => {
-      i = Math.max(0, Math.min(flat.length - 1, i));
-      if (!flat[i]) return;
-      if (e.shiftKey && anchor.current) {
-        const a = flat.findIndex((f) => f.node.id === anchor.current);
-        const [s, t] = a < i ? [a, i] : [i, a];
-        setSel(flat.slice(s, t + 1).map((f) => f.node.id));
-      } else {
-        setSel([flat[i].node.id]);
-        anchor.current = flat[i].node.id;
-      }
-      ensureVisible(i);
-    };
-    const pageRows = Math.max(1, Math.floor((ref.current?.clientHeight ?? 300) / rowHeight) - 1);
+    if (nav.key(e)) return;
+    const cur = nav.current();
     switch (e.key) {
-      case "ArrowDown":
-        go(cur + 1);
-        break;
-      case "ArrowUp":
-        go(cur < 0 ? 0 : cur - 1);
-        break;
-      case "PageDown":
-        go(cur + pageRows);
-        break;
-      case "PageUp":
-        go(cur - pageRows);
-        break;
-      case "Home":
-        go(0);
-        break;
-      case "End":
-        go(flat.length - 1);
-        break;
       case "ArrowRight": {
         const f = flat[cur];
         if (f?.node.children) {
           if (isCollapsed(f.node)) toggle(f.node.id);
-          else go(cur + 1);
+          else nav.go(cur + 1);
         }
         break;
       }
       case "ArrowLeft": {
         const f = flat[cur];
         if (f?.node.children && !isCollapsed(f.node)) toggle(f.node.id);
-        else if (f?.parent) go(flat.findIndex((x) => x.node.id === f.parent));
+        else if (f?.parent) nav.go(flat.findIndex((x) => x.node.id === f.parent));
         break;
       }
       case "Enter": {
@@ -204,12 +155,6 @@ export function Tree<T>(props: TreeProps<T>) {
       case " ":
         if (props.checked && cur >= 0) toggleCheck(flat[cur].node);
         break;
-      case "a":
-        if (isMod(e)) {
-          setSel(flat.map((f) => f.node.id));
-          break;
-        }
-        return;
       default:
         return;
     }
@@ -229,40 +174,41 @@ export function Tree<T>(props: TreeProps<T>) {
     props.onCheckedChange?.(next);
   };
 
-  const first = Math.max(0, Math.floor(scroll.top / rowHeight) - 10);
-  const last = Math.min(flat.length, Math.ceil((scroll.top + scroll.height) / rowHeight) + 10);
-
+  const current = nav.current();
   return (
     <div
       ref={ref}
       className={"list " + (props.className || "")}
       style={props.style}
       tabIndex={0}
+      role="tree"
+      aria-label={props.label}
+      aria-multiselectable
+      aria-activedescendant={current >= v.first && current < v.last ? `${treeId}${current}` : undefined}
       onKeyDown={onKey}
-      onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}
+      onScroll={v.onScroll}
       onContextMenu={(e) => {
         if (e.target === e.currentTarget) props.onContextMenu?.(e, []);
       }}
     >
       {flat.length === 0 && props.emptyText && <div className="empty-text">{props.emptyText}</div>}
-      <div style={{ height: flat.length * rowHeight, position: "relative" }}>
-        {flat.slice(first, last).map((f, i) => {
-          const idx = first + i;
+      <div role="presentation" style={{ height: flat.length * rowHeight, position: "relative" }}>
+        {flat.slice(v.first, v.last).map((f, i) => {
+          const idx = v.first + i;
           const n = f.node;
           const sel = selection.includes(n.id);
           const cs = props.checked ? checkState(n) : null;
           return (
             <div
               key={n.id}
+              id={`${treeId}${idx}`}
+              role="treeitem"
+              aria-level={f.depth + 1}
+              aria-selected={sel}
+              aria-expanded={n.children ? !isCollapsed(n) : undefined}
               className={"trow" + (sel ? " sel" : "")}
               style={{ position: "absolute", top: idx * rowHeight, left: 0, right: 0, height: rowHeight, paddingLeft: f.depth * indent + 4 }}
-              onMouseDown={(e) => {
-                if (e.button === 0) onRowClick(e, idx);
-                else if (e.button === 2 && !sel) {
-                  setSel([n.id]);
-                  anchor.current = n.id;
-                }
-              }}
+              onMouseDown={(e) => nav.mouseDown(e, idx)}
               onDoubleClick={() => {
                 if (n.children && !props.onOpen) toggle(n.id);
                 else if (props.onOpen) props.onOpen(n);
@@ -288,6 +234,8 @@ export function Tree<T>(props: TreeProps<T>) {
               {cs && (
                 <input
                   type="checkbox"
+                  tabIndex={-1}
+                  aria-label={typeof n.label === "string" ? `Include ${n.label}` : "Include"}
                   checked={cs === "on"}
                   ref={(el) => {
                     if (el) el.indeterminate = cs === "mixed";

@@ -2,7 +2,8 @@
 import type { MenuItem } from "../ui/overlays";
 import { inputDialog } from "../ui/overlays";
 import { actions } from "../actions/gitActions";
-import { getState, repo, runTask } from "../store";
+import { getState, remoteNames, repo, runTask } from "../store";
+import { splitRemoteRef } from "../git/refs";
 import type { Commit } from "../git/types";
 import { shortHash } from "../util/format";
 import { copyText } from "./common";
@@ -105,11 +106,9 @@ export function commitMenu(ctx: CommitMenuCtx): MenuItem[] {
           okText: "Push",
         });
         if (!target) return;
-        const i = target.indexOf("/");
-        const remote = target.slice(0, i);
-        const branch = target.slice(i + 1);
+        const { remote, branch } = splitRemoteRef(target.trim(), remoteNames());
         await runTask(`Pushing to ${target}`, async () => {
-          await repo().run(["push", remote, `${hashes[0]}:refs/heads/${branch}`]);
+          await repo().pushCommit(remote, hashes[0], branch);
         });
       },
     },

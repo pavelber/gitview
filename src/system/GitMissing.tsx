@@ -1,27 +1,9 @@
 // Full-window screen shown when no working git was found. Tells the user exactly what to do.
 import { useState } from "react";
+import { CopyCommand } from "../ui/CopyCommand";
 import { backend } from "../backend";
 import type { GitCheck } from "./git";
 import { IS_WIN, IS_MAC } from "./programs";
-
-function Cmd({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="sys-cmd">
-      <code>{text}</code>
-      <button
-        className="btn"
-        onClick={() => {
-          navigator.clipboard?.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
-  );
-}
 
 export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<GitCheck, { ok: false }>; onRetry: () => Promise<void>; onPullRequests: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -49,9 +31,9 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
           <ol>
             <li>
               Install Apple's Command Line Tools, which include Git. Run this in Terminal and confirm the dialog:
-              <Cmd text="xcode-select --install" />
+              <CopyCommand text="xcode-select --install" />
               or, with Homebrew:
-              <Cmd text="brew install git" />
+              <CopyCommand text="brew install git" />
               Git on macOS uses the macOS Keychain for GitHub sign-in; GitViewer uses whatever git already has.
             </li>
             <li>Click <b>Check Again</b>.</li>
@@ -60,7 +42,7 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
           <ol>
             <li>
               Install Git with your package manager, for example:
-              <Cmd text="sudo apt install git" />
+              <CopyCommand text="sudo apt install git" />
             </li>
             <li>Click <b>Check Again</b>.</li>
           </ol>
@@ -68,11 +50,11 @@ export function GitMissing({ check, onRetry, onPullRequests }: { check: Extract<
         <ol>
           <li>
             Install Git for Windows. Either run this in PowerShell or Windows Terminal:
-            <Cmd text="winget install --id Git.Git -e --source winget" />
+            <CopyCommand text="winget install --id Git.Git -e --source winget" />
             or download the installer from{" "}
-            <span className="link" onClick={() => backend.openUrl("https://git-scm.com/download/win")}>
+            <button className="link" onClick={() => backend.openUrl("https://git-scm.com/download/win")}>
               git-scm.com/download/win
-            </span>{" "}
+            </button>{" "}
             and keep the default options (they add Git to PATH and install Git Credential Manager, which GitViewer also uses to sign in to GitHub).
           </li>
           <li>

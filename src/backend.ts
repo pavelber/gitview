@@ -1,5 +1,5 @@
-// Bridge to the native side. In the Tauri app this calls Rust commands (src-tauri/src/lib.rs);
-// when running in a plain browser via `npm run dev` it calls the Vite dev bridge (vite.config.ts).
+// Bridge to the native side. In the Tauri app this calls Rust commands (src-tauri/src);
+// when running in a plain browser via `npm run dev` it calls the dev bridge (dev/bridge.ts).
 
 export interface ProcResult {
   code: number;
@@ -53,8 +53,8 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
 }
 
 export const backend = {
-  gitRun: (cwd: string, args: string[], input?: string, env?: Record<string, string>) =>
-    call<ProcResult>("git_run", { cwd, args, input: input ?? null, env: env ?? null, program: gitProgram }),
+  gitRun: (cwd: string, args: string[], o: Omit<RunOptions, "cwd"> = {}) =>
+    call<RunResult>("git_run", { cwd, args, input: o.input ?? null, env: o.env ?? null, program: gitProgram, timeoutMs: o.timeoutMs ?? null, jobId: o.jobId ?? null }),
   /** Run any program (absolute path or bare name). Never throws for a failed start: code -1. */
   procRun: (program: string, args: string[], o: RunOptions) =>
     call<RunResult>("proc_run", { program, args, cwd: o.cwd, input: o.input ?? null, env: o.env ?? null, timeoutMs: o.timeoutMs ?? null, jobId: o.jobId ?? null }),
@@ -65,6 +65,9 @@ export const backend = {
   listDir: (path: string) => call<{ name: string; isDir: boolean }[]>("list_dir", { path }),
   removePath: (path: string) => call<void>("remove_path", { path }),
   writeTempFile: (content: string) => call<string>("write_temp_file", { content }),
+  /** The system's password store (Windows Credential Manager, macOS Keychain). null deletes. */
+  secretGet: (key: string) => call<string | null>("secret_get", { key }),
+  secretSet: (key: string, value: string | null) => call<void>("secret_set", { key, value }),
   startupPath: () => call<string | null>("startup_path"),
   /** Focus the window that shows `path`, or open a new window for it. */
   async openProjectWindow(path: string): Promise<"opened" | "focused"> {

@@ -3,6 +3,9 @@
 // - nothing open in this window          -> open here
 // - otherwise ask "This Window / New Window" (with "Remember, don't ask again")
 import { useState } from "react";
+import { DialogFooter } from "../ui/DialogFooter";
+import { Icon } from "../ui/Icon";
+import { Check } from "../dialogs/common";
 import { backend } from "../backend";
 import { getState, openRepository } from "../store";
 import { showDialog, notify } from "../ui/overlays";
@@ -62,22 +65,27 @@ function AskBody({ path, close }: { path: string; close: (v?: "this" | "new") =>
     <>
       <div className="dbody">
         <div className="row" style={{ gap: 12, alignItems: "flex-start" }}>
-          <span style={{ fontSize: 22, lineHeight: 1 }}>❓</span>
+          <Icon name="general/questionDialog" size={32} />
           <div className="msg">
             Open the project in a new window or replace the project in the current window?
             <div className="dim" style={{ marginTop: 6, wordBreak: "break-all" }}>{path}</div>
           </div>
         </div>
       </div>
-      <div className="dfooter">
-        <label className="check left">
-          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Remember, don't ask again
-        </label>
-        <button className="btn" onClick={() => pick("this")}>This Window</button>
-        <button className="btn primary" onClick={() => pick("new")}>New Window</button>
-        <button className="btn" onClick={() => close(undefined)}>Cancel</button>
-      </div>
+      <DialogFooter
+        ok="New Window"
+        onOk={() => pick("new")}
+        onCancel={() => close(undefined)}
+        left={
+          <Check checked={remember} onChange={setRemember}>
+            Remember, don't ask again
+          </Check>
+        }
+      >
+        <button className="btn" onClick={() => pick("this")}>
+          This Window
+        </button>
+      </DialogFooter>
     </>
   );
 }

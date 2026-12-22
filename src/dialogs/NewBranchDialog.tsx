@@ -1,5 +1,6 @@
 // JetBrains "Create New Branch" dialog.
 import { useEffect, useState } from "react";
+import { DialogFooter } from "../ui/DialogFooter";
 import { showDialog } from "../ui/overlays";
 import { getState, repo } from "../store";
 import { Check, ERR_STYLE } from "./common";
@@ -30,8 +31,8 @@ function Body({ fromLabel, close }: { fromLabel: string; close: (v?: NewBranchRe
     setFmt(undefined);
     let dead = false;
     const t = window.setTimeout(async () => {
-      const r = trimmed.startsWith("-") ? { code: 1 } : await repo().q(["check-ref-format", "--branch", trimmed], { allowFail: true });
-      if (!dead) setFmt(r.code === 0 ? null : `'${trimmed}' is not a valid branch name`);
+      const ok = await repo().isValidBranchName(trimmed);
+      if (!dead) setFmt(ok ? null : `'${trimmed}' is not a valid branch name`);
     }, 120);
     return () => {
       dead = true;
@@ -56,14 +57,7 @@ function Body({ fromLabel, close }: { fromLabel: string; close: (v?: NewBranchRe
           Overwrite existing branch
         </Check>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" disabled={err !== null} onClick={() => close({ name: trimmed, checkout, overwrite })}>
-          Create
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter ok="Create" disabled={err !== null} onOk={() => close({ name: trimmed, checkout, overwrite })} onCancel={() => close(undefined)} />
     </>
   );
 }

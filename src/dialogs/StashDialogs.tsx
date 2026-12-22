@@ -1,5 +1,8 @@
 // JetBrains "Stash Changes" and "Unstash Changes" dialogs.
 import { useState } from "react";
+import { option } from "../ui/a11y";
+import { useSimpleListNav } from "../ui/listNav";
+import { DialogFooter } from "../ui/DialogFooter";
 import { showDialog, confirmDialog, notify } from "../ui/overlays";
 import { repo, useApp, refreshAll, runTask } from "../store";
 import { openDiff } from "../workbench";
@@ -37,14 +40,7 @@ function StashBody({ close }: { close: (v?: StashOptions) => void }) {
           Include untracked
         </Check>
       </div>
-      <div className="dfooter">
-        <button className="btn primary" onClick={() => close({ message: message.trim(), keepIndex, includeUntracked })}>
-          Stash Changes
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter ok="Stash Changes" onOk={() => close({ message: message.trim(), keepIndex, includeUntracked })} onCancel={() => close(undefined)} />
     </>
   );
 }
@@ -70,6 +66,7 @@ function UnstashBody({ close }: { close: (v?: UnstashOptions) => void }) {
   const [asBranch, setAsBranch] = useState(false);
   const [branch, setBranch] = useState("");
   const sel = stashes.find((s) => s.ref === selRef) ?? stashes[0];
+  const nav = useSimpleListNav(stashes.map((s) => s.ref), sel ? [sel.ref] : [], ([r]) => setSelRef(r), true);
   const branchTaken = useApp((s) => s.branches.some((b) => b.type === "local" && b.name === branch.trim()));
   const branchErr = asBranch && (!branch.trim() ? "" : branchTaken ? `Branch '${branch.trim()}' already exists` : null);
 
@@ -94,13 +91,14 @@ function UnstashBody({ close }: { close: (v?: UnstashOptions) => void }) {
   return (
     <>
       <div className="dbody" style={{ minHeight: 0 }}>
-        <div className="list" style={{ flex: 1, minHeight: 120, border: "1px solid var(--border-2)", borderRadius: 4 }} tabIndex={0}>
-          {stashes.map((s) => (
+        <div className="list" style={{ flex: 1, minHeight: 120, border: "1px solid var(--border-2)", borderRadius: 4 }} tabIndex={0} role="listbox" aria-label="Stashes" onKeyDown={nav.key}>
+          {stashes.map((s, i) => (
             <div
+              {...option(sel?.ref === s.ref)}
               key={s.ref}
               className={"trow" + (sel?.ref === s.ref ? " sel" : "")}
               style={{ height: 26, paddingLeft: 8, gap: 8 }}
-              onMouseDown={() => setSelRef(s.ref)}
+              onMouseDown={(e) => nav.mouseDown(e, i)}
               onDoubleClick={() => close({ ref: s.ref, pop, reinstateIndex: reinstate, branch: asBranch ? branch.trim() : null })}
             >
               <span className="mono dim">{s.ref}</span>
@@ -131,29 +129,25 @@ function UnstashBody({ close }: { close: (v?: UnstashOptions) => void }) {
         </div>
         {branchErr && <div style={ERR_STYLE}>{branchErr}</div>}
       </div>
-      <div className="dfooter">
-        <div className="left">
-          <button className="btn" disabled={!sel} onClick={view}>
-            View
-          </button>
-          <button className="btn" disabled={!sel} onClick={drop}>
-            Drop
-          </button>
-          <button className="btn" disabled={stashes.length === 0} onClick={clear}>
-            Clear
-          </button>
-        </div>
-        <button
-          className="btn primary"
-          disabled={!sel || (asBranch && branchErr !== null)}
-          onClick={() => close({ ref: sel!.ref, pop, reinstateIndex: reinstate, branch: asBranch ? branch.trim() : null })}
-        >
-          Unstash
-        </button>
-        <button className="btn" onClick={() => close(undefined)}>
-          Cancel
-        </button>
-      </div>
+      <DialogFooter
+        ok="Unstash"
+        disabled={!sel || (asBranch && branchErr !== null)}
+        onOk={() => close({ ref: sel!.ref, pop, reinstateIndex: reinstate, branch: asBranch ? branch.trim() : null })}
+        onCancel={() => close(undefined)}
+        left={
+          <>
+            <button className="btn" disabled={!sel} onClick={view}>
+              View
+            </button>
+            <button className="btn" disabled={!sel} onClick={drop}>
+              Drop
+            </button>
+            <button className="btn" disabled={stashes.length === 0} onClick={clear}>
+              Clear
+            </button>
+          </>
+        }
+      />
     </>
   );
 }
