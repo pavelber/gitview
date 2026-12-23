@@ -27,12 +27,13 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             args: "--bundles nsis"
+          # Both on Intel: GitHub often has no free Apple silicon runner and cancels the job after 15 minutes.
           - name: macOS Apple Silicon
-            os: macos-latest
+            os: macos-26-intel
             target: aarch64-apple-darwin
             args: "--target aarch64-apple-darwin --bundles dmg"
           - name: macOS Intel
-            os: macos-latest
+            os: macos-26-intel
             target: x86_64-apple-darwin
             args: "--target x86_64-apple-darwin --bundles dmg"
     name: ${{ matrix.name }}
