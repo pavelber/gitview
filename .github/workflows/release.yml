@@ -73,13 +73,11 @@ jobs:
           releaseBody: |
             ## What's new
 
-            - **macOS:** native menu, Cmd shortcuts, dark theme, Mac button order in dialogs
-            - **Cancel** a running fetch, pull, push, clone or commit
-            - **GitHub token** is kept in Windows Credential Manager / macOS Keychain
-            - **No lost work:** New File never empties an existing file, a file changed on disk is not overwritten without asking, non-UTF-8 files are read-only, merge and diff edits survive switching tabs
-            - **Commit and push:** push sends only the checked branches; commits work after `git rm` / `git mv` and during a merge; amend without files changes only the message
-            - **Merge tool:** Ignore on one side keeps what was taken from the other
-            - SVG icons, better contrast, keyboard and screen reader support
+            - **Ask:** put questions to your coding agent about the open pull request or about selected lines of its diff; answers link to the code
+            - **Review guide:** next / previous file and `F7`, keeps its place between tabs, follows Refresh, shares the viewed marks with the file list
+            - **Pull Requests window:** compact header, merged pull requests are shown as merged, failed loading of commit files is reported
+            - **Fixed:** a pull request with your own unsubmitted review blanked the whole window; damaged saved settings stopped the app from starting
+            - **Saved AI data:** Settings can delete all explanations and conversations; explanations of earlier versions are removed
 
             ## Download
 
